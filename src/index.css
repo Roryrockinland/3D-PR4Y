@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #020617;
+  color: #f1f5f9;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+@keyframes pr4ySideGlow {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translateX(-1px) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(1px) scale(1.06);
+  }
+}
+
+.pr4y-side-aura {
+  animation: pr4ySideGlow 3.2s ease-in-out infinite;
+}
+
+.pr4y-icon-wrap:hover .pr4y-side-aura {
+  opacity: 1;
+  filter: blur(10px) brightness(1.25);
+}
+
+
+/* v31.0 Studio Polish Scrollbars & Realistic Blueprint Card Accents */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.55);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.65);
+}

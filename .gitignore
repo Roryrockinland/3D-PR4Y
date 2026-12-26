@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build output
+dist/
+dist-ssr/
+
+# Local environment & secrets (never commit API keys!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Backup & temp files
+*.bak
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Archives
+*.zip
+
+# Local paid Enterprise plugin assets & licenses (never commit!)
+public/enterprise/
