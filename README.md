@@ -14,6 +14,16 @@
 [![Enterprise](https://img.shields.io/badge/Enterprise_Plugin-Sold_Separately-7c3aed?style=flat-square)](#-edition-comparison-free--offline-vs-pro-mode-vs-enterprise)
 [![API Keys](https://img.shields.io/badge/secrets-none_included-f59e0b?style=flat-square)](#-important-notes)
 
+<br/>
+
+<a href="https://roryrockinland.id" target="_blank">
+  <img src="https://img.shields.io/badge/🚀_USE_ONLINE_AT-RORYROCKINLAND.ID-7928ca?style=for-the-badge&labelColor=0e0920" alt="Use Online at roryrockinland.id" height="44" />
+</a>
+&nbsp;&nbsp;
+<a href="https://roryrockinland.id/3d" target="_blank">
+  <img src="https://img.shields.io/badge/🧊_LAUNCH_3D--PR4Y-WEB_STUDIO-a855f7?style=for-the-badge&labelColor=0e0920" alt="Launch 3D-PR4Y Web Studio" height="44" />
+</a>
+
 > **Deploy & GitHub-Ready:** This public repository is **free and 100% free of API keys, private keys, `.env*` files, `license.json`, and the paid `public/enterprise/` plugin**. The **PR4Y Enterprise Studio** plugin is sold separately as a single-license ZIP package.
 
 </div>
