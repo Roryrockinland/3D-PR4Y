@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a1628"/>
+      <stop offset="55%" stop-color="#050b16"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <radialGradient id="sideLight" cx="4%" cy="48%" r="72%">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.95"/>
+      <stop offset="28%" stop-color="#0ea5e9" stop-opacity="0.52"/>
+      <stop offset="68%" stop-color="#6366f1" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimStroke" x1="0%" y1="35%" x2="100%" y2="75%">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="30%" stop-color="#38bdf8"/>
+      <stop offset="70%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="leftFacet" x1="0%" y1="20%" x2="100%" y2="85%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="32%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="topFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#cffafe"/>
+      <stop offset="45%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="rightFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accentWing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="url(#rimStroke)" stroke-width="2"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#sideLight)"/>
+  <line x1="3.5" y1="14" x2="3.5" y2="50" stroke="#a5f3fc" stroke-width="2.4" stroke-linecap="round" filter="url(#glow)"/>
+  <g transform="translate(0, 1)">
+    <!-- Isometric Monolith / P4 Architectural Tower -->
+    <polygon points="16,22 33,12 49,21 32,31" fill="url(#topFacet)"/>
+    <polygon points="16,22 32,31 32,52 16,43" fill="url(#leftFacet)"/>
+    <polygon points="32,31 49,21 49,36 39,42 39,34 32,38" fill="url(#rightFacet)" stroke="#38bdf8" stroke-width="0.6" stroke-opacity="0.45"/>
+    <!-- Floating Cantilever Wing (forms iconic 4 / roofline beam) -->
+    <polygon points="35,38 51,29 51,37 35,46" fill="url(#accentWing)" filter="url(#glow)"/>
+    <polygon points="32,44 39,40 39,51 32,55" fill="#1e293b" stroke="#38bdf8" stroke-width="0.6"/>
+    <!-- Crisp Side Specular Edge -->
+    <polyline points="16,43 16,22 33,12" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+  </g>
+</svg>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>3D-PR4Y — 3D Architectural BIM Studio by Rory Prayana</title>
+    <style>
+      #boot-status { position: fixed; inset: 0; z-index: 99999; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 24px; box-sizing: border-box; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(ellipse at 50% 42%, #102d4a 0%, #071427 42%, #020617 78%); }
+      .boot-card { width: min(100%, 480px); text-align: center; }
+      .boot-logo { margin: 0 0 8px; font-size: clamp(26px, 5vw, 36px); font-weight: 900; letter-spacing: .13em; color: #e0f2fe; text-shadow: 0 0 24px rgba(56,189,248,.3); }
+      .boot-subtitle { margin: 0; color: #94a3b8; font-size: 11px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; }
+      .boot-orbit { position: relative; width: 144px; height: 144px; margin: 44px auto 38px; display: grid; place-items: center; }
+      .boot-orbit::before, .boot-orbit::after, .boot-ring { content: ''; position: absolute; border-radius: 50%; box-sizing: border-box; }
+      .boot-orbit::before { inset: 0; border: 2px solid rgba(56,189,248,.10); border-top-color: #67e8f9; border-right-color: #38bdf8; box-shadow: 0 0 30px rgba(14,165,233,.24), inset 0 0 18px rgba(14,165,233,.05); animation: boot-spin 1.25s cubic-bezier(.55,.08,.35,.95) infinite; }
+      .boot-orbit::after { inset: 14px; border: 2px dashed rgba(129,140,248,.18); border-bottom-color: #c4b5fd; border-left-color: #818cf8; filter: drop-shadow(0 0 8px rgba(129,140,248,.32)); animation: boot-spin 2.1s linear infinite reverse; }
+      .boot-ring { inset: 31px; border: 1px solid rgba(103,232,249,.28); background: radial-gradient(circle, rgba(14,165,233,.18), transparent 72%); animation: boot-pulse 2s ease-in-out infinite; }
+      .boot-mark { z-index: 1; color: #bae6fd; font-size: 23px; font-weight: 900; letter-spacing: .04em; }
+      #boot-status-title { margin: 0 0 10px; color: #e0f2fe; font-size: 16px; font-weight: 700; }
+      #boot-status-msg { margin: 0; color: #94a3b8; font: 13px/1.7 system-ui, -apple-system, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .boot-dots::after { content: ''; animation: boot-dots 1.5s steps(4, end) infinite; }
+      #boot-status[data-error='true'] .boot-orbit { display: none; }
+      #boot-status[data-error='true'] .boot-card { padding: 28px; border: 1px solid rgba(248,113,113,.5); border-radius: 18px; background: #0f172a; text-align: left; }
+      #boot-status[data-error='true'] #boot-status-title { color: #f87171; margin-top: 26px; }
+      #boot-status[data-error='true'] #boot-status-msg { color: #e2e8f0; font-family: monospace; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-pulse { 50% { transform: scale(.9); opacity: .6; } }
+      @keyframes boot-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
+      @media (prefers-reduced-motion: reduce) { .boot-orbit::before, .boot-orbit::after, .boot-ring, .boot-dots::after { animation: none; } .boot-dots::after { content: '…'; } }
+    </style>
+  </head>
+  <body class="bg-slate-950 text-slate-100 overflow-hidden select-none">
+    <div id="root"></div>
+    <div id="boot-status" role="status" aria-live="polite">
+      <div class="boot-card">
+        <div class="boot-logo">3D-PR4Y</div>
+        <p class="boot-subtitle">Architectural BIM Studio</p>
+        <div class="boot-orbit" aria-hidden="true"><div class="boot-ring"></div><span class="boot-mark">3D</span></div>
+        <div id="boot-status-title">Preparing your workspace<span class="boot-dots" aria-hidden="true"></span></div>
+        <p id="boot-status-msg">The first load may take a little longer. Please wait.</p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        var box = document.getElementById('boot-status');
+        var title = document.getElementById('boot-status-title');
+        var message = document.getElementById('boot-status-msg');
+        var hasError = false;
+        function hideWhenMounted() {
+          if (root && root.childElementCount > 0) {
+            box.style.display = 'none';
+            observer.disconnect();
+          }
+        }
+        var observer = new MutationObserver(hideWhenMounted);
+        observer.observe(root, { childList: true });
+        function showBootErr(text) {
+          if (root && root.childElementCount > 0) return;
+          hasError = true;
+          box.dataset.error = 'true';
+          box.setAttribute('role', 'alert');
+          title.textContent = '3D-PR4Y failed to load';
+          message.textContent = text + '\n\nOpen F12 → Console and share the error details. There is no need to delete browser project data.';
+          box.style.display = 'block';
+        }
+        window.addEventListener('error', function (e) {
+          if (e && e.target && e.target.tagName === 'LINK' && e.target.rel === 'icon') return;
+          showBootErr((e.message || 'Failed to load an application resource.') + (e.filename ? '\nFile: ' + e.filename + ':' + e.lineno + ':' + e.colno : ''));
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          showBootErr('Unhandled Promise Rejection: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+        });
+        setTimeout(function () {
+          if (!hasError && root.childElementCount === 0) {
+            title.textContent = '3D-PR4Y is still loading…';
+            message.textContent = 'The initial load is still in progress. If it does not finish, check the server terminal and F12 → Console; do not delete browser project data.';
+          }
+        }, 6000);
+      })();
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
