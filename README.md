@@ -253,8 +253,8 @@ Export & Handoff
 
 ### Quick Start
 ```bash
-git clone <YOUR_REPOSITORY_URL>
-cd <FOLDER_NAME>
+git clone https://github.com/Roryrockinland/3D-PR4Y.git
+cd 3D-PR4Y
 npm install
 ```
 
