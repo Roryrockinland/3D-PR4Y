@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Building2,
   Layers,
   ArrowRight,
   Search,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   Lock,
@@ -41,20 +40,19 @@ export default function TemplateGalleryModal() {
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const [remoteData, setRemoteData] = useState(null);
-  const [syncing, setSyncing] = useState(false);
 
   const entitlements = useMemo(() => getEditionEntitlements(licenseInfo), [licenseInfo]);
 
-  const syncFromAdmin = useCallback(async () => {
-    setSyncing(true);
-    const data = await fetchPortalTemplates();
-    if (data) setRemoteData(data);
-    setSyncing(false);
-  }, []);
-
   useEffect(() => {
-    if (isOpen) syncFromAdmin();
-  }, [isOpen, syncFromAdmin]);
+    if (!isOpen) return;
+    let active = true;
+    fetchPortalTemplates().then((data) => {
+      if (active && data) setRemoteData(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   const allTemplates = useMemo(
     () =>
@@ -148,15 +146,6 @@ export default function TemplateGalleryModal() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={syncFromAdmin}
-              title="Sinkronkan daftar & update template terbaru dari Admin Panel"
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-cyan-300 flex items-center gap-1.5 transition"
-            >
-              <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
-              {syncing ? 'Sinkron...' : 'Sinkron Admin'}
-            </button>
             <button
               type="button"
               onClick={() => setCommercialModal('templateGallery', false)}
