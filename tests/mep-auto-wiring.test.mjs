@@ -1,21 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { registerHooks } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+import { register } from 'node:module';
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith('.') && !path.extname(specifier) && context.parentURL?.startsWith('file:')) {
-      const candidate = fileURLToPath(new URL(specifier + '.js', context.parentURL));
-      if (fs.existsSync(candidate)) {
-        return nextResolve(specifier + '.js', context);
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+register('./extless-loader.mjs', import.meta.url);
 
 const {
   buildAutoMcbAndSwitchForLamp,

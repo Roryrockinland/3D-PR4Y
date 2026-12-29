@@ -1,19 +1,6 @@
-import { registerHooks } from 'node:module';
-import path from 'node:path';
-import fs from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { register } from 'node:module';
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if ((specifier.startsWith('./') || specifier.startsWith('../')) && !path.extname(specifier) && context.parentURL?.startsWith('file:')) {
-      const candidate = path.resolve(path.dirname(fileURLToPath(context.parentURL)), `${specifier}.js`);
-      if (fs.existsSync(candidate)) {
-        return { url: pathToFileURL(candidate).href, shortCircuit: true };
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+register('./extless-loader.mjs', import.meta.url);
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

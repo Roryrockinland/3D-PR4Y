@@ -1,26 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { registerHooks } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+import { register } from 'node:module';
 
-// Allow Node ESM to resolve extensionless relative './foo' -> './foo.js' imports used by Vite
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (
-      specifier.startsWith('.') &&
-      !path.extname(specifier) &&
-      context.parentURL?.startsWith('file:')
-    ) {
-      const candidate = fileURLToPath(new URL(specifier + '.js', context.parentURL));
-      if (fs.existsSync(candidate)) {
-        return nextResolve(specifier + '.js', context);
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+// Allow Node 20+/22+/26+ ESM to resolve extensionless relative './foo' -> './foo.js' imports used by Vite
+register('./extless-loader.mjs', import.meta.url);
 
 const { buildFullProjectPayload, parseProjectPayload } = await import('../src/utils/projectPersistence.js');
 const { calculateElementQuantity } = await import('../src/utils/rabCalculator.js');
