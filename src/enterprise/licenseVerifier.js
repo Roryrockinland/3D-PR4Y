@@ -14,6 +14,13 @@ export const ENTERPRISE_LICENSE_PUBLIC_JWK = {
   crv: 'P-256',
 };
 
+/**
+ * PRODUCTION LICENSE LOCK FLAG:
+ * `false` enforces real ECDSA P-256 signed licenses for Pro, Enterprise, and Offline AI.
+ * Issued from the Owner Admin Panel License Generator (choose Pro or Enterprise Studio).
+ */
+export const LOCAL_DEV_UNLOCK_ALL = false;
+
 const STORAGE_KEY = '3d-pr4y:ent:license:v1';
 const CLOCK_GUARD_KEY = '3d-pr4y:ent:clock-guard:v1';
 const CLOCK_ROLLBACK_TOLERANCE_MS = 24 * 3600 * 1000; // 24 hours tolerance for timezone/DST adjustments
@@ -192,32 +199,50 @@ export async function verifyEnterpriseLicense(input) {
     const issuedAtMs = clean.issuedAt ? Date.parse(clean.issuedAt) : 0;
     const guard = typeof window !== 'undefined' ? checkAndUpdateClockGuard(clean.licenseId, issuedAtMs) : { clockTampered: false };
     const ent = evaluateLicenseEntitlements(clean, guard);
+    const isProEdition = /^pro(\s|$)/i.test(clean.edition || '');
 
-    if (!ent.enterpriseActive) {
+    if (!ent.enterpriseActive && !isProEdition) {
       return {
         valid: false,
         error: ent.enterpriseExpired
           ? `Masa aktif lisensi Enterprise telah berakhir (${clean.enterpriseExpiresAt}).`
-          : 'Lisensi ini tidak memiliki akses Enterprise aktif.',
+          : 'Lisensi ini tidak memiliki akses Enterprise/Pro aktif.',
         license: clean,
         entitlements: ent,
       };
     }
 
+    if (isProEdition && ent.enterpriseExpired) {
+      return {
+        valid: false,
+        error: `Masa aktif lisensi Pro telah berakhir (${clean.enterpriseExpiresAt}).`,
+        license: clean,
+        entitlements: ent,
+      };
+    }
+
+    const tierName = ent.enterpriseActive ? 'enterprise' : 'pro';
     const licenseInfo = {
       ...clean,
       logoDataUrl: sanitizeLogoUrl(clean.companyLogo),
-      tier: 'enterprise',
+      tier: tierName,
       signature,
       token: rawToken || undefined,
       verifiedAt: new Date().toISOString(),
-      entitlements: ent,
+      entitlements: {
+        ...ent,
+        proActive: true,
+        canUpdateModels: true,
+        canUseConstructionModels: true,
+        canUseUndergroundView: true,
+        isEnterpriseAll: tierName === 'enterprise',
+      },
     };
 
     return {
       valid: true,
       license: licenseInfo,
-      entitlements: ent,
+      entitlements: licenseInfo.entitlements,
     };
   } catch (err) {
     return {
@@ -300,11 +325,82 @@ export async function loadAndVerifyActiveLicense() {
 }
 
 /**
+ * Unified Edition Entitlement Helper (Offline / Free vs Pro License vs Enterprise License).
+ * - Offline / Free (no valid license): built-in features only, NO model/catalog updates.
+ * - Pro License: Pro features + construction models + online 3D model updates.
+ * - Enterprise License: ALL features, ALL models, ALL updates, WebGPU/HDRI Studio.
+ */
+export function getEditionEntitlements(licenseInfo, { respectLocalUnlock = true } = {}) {
+  if (!licenseInfo || !licenseInfo.signature) {
+    if (respectLocalUnlock && LOCAL_DEV_UNLOCK_ALL) {
+      return {
+        editionTier: 'enterprise',
+        proActive: true,
+        enterpriseActive: true,
+        canUpdateModels: true,
+        canUseConstructionModels: true,
+        canUseUndergroundView: true,
+        canUseR2: true,
+        canUseCloudSync: true,
+        isEnterpriseAll: true,
+        localDevUnlocked: true,
+        message: 'Mode Uji Lokal aktif: semua fitur Pro & Enterprise dibuka sementara (tanpa lisensi).',
+      };
+    }
+    return {
+      editionTier: 'offline',
+      proActive: false,
+      enterpriseActive: false,
+      canUpdateModels: false,
+      canUseConstructionModels: false,
+      canUseUndergroundView: true,
+      canUseR2: false,
+      canUseCloudSync: false,
+      isEnterpriseAll: false,
+      message: 'Mode Offline / Gratis: hanya fitur & model 3D lokal (tanpa Cloudflare R2 / update cloud). Aktifkan lisensi Pro atau Enterprise untuk membuka R2 & update model 3D.',
+    };
+  }
+  const { clean } = canonicalLicensePayload(licenseInfo);
+  const ent = evaluateLicenseEntitlements(clean, {
+    clockTampered: Boolean(licenseInfo?.entitlements?.clockTampered),
+  });
+  const isProEdition = /^pro(\s|$)/i.test(clean.edition || '');
+  const proActive = Boolean((ent.enterpriseActive || (isProEdition && !ent.enterpriseExpired)) && !ent.clockTampered);
+  const isEnterpriseAll = Boolean(ent.enterpriseActive && !ent.clockTampered);
+  return {
+    editionTier: isEnterpriseAll ? 'enterprise' : proActive ? 'pro' : 'offline',
+    proActive,
+    enterpriseActive: isEnterpriseAll,
+    canUpdateModels: proActive,
+    canUseConstructionModels: proActive,
+    canUseUndergroundView: true,
+    canUseR2: proActive,
+    canUseCloudSync: proActive,
+    isEnterpriseAll,
+    message: isEnterpriseAll
+      ? 'Lisensi Enterprise Aktif: semua fitur & update model 3D terbuka penuh.'
+      : proActive
+      ? 'Lisensi Pro Aktif: fitur Pro, model konstruksi, & update model 3D aktif.'
+      : 'Lisensi tidak aktif atau kedaluwarsa — berjalan dalam Mode Offline tanpa update.',
+  };
+}
+
+/**
  * Live Offline AI status helper for AiArchitectModal & FloorplanScannerModal.
  * - If user has an Enterprise license: strictly enforces `offlineAiExpiresAt` (1 month trial_30d vs subscription) + clock guard.
  * - If NO Enterprise license is loaded: returns `allowed: false, needsLicense: true` message when called for Enterprise-gated offline AI.
  */
-export function getOfflineAiEntitlement(licenseInfo) {
+export function getOfflineAiEntitlement(licenseInfo, { respectLocalUnlock = true } = {}) {
+  if (respectLocalUnlock && LOCAL_DEV_UNLOCK_ALL && (!licenseInfo || !licenseInfo.signature)) {
+    return {
+      allowed: true,
+      plan: 'local_dev',
+      daysLeft: null,
+      expiresAt: null,
+      localDevUnlocked: true,
+      message: 'Offline AI aktif (Mode Uji Lokal — lisensi belum dikunci).',
+    };
+  }
   if (!licenseInfo || !licenseInfo.signature) {
     return {
       allowed: false,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trash2, Link2, Compass, Boxes, Tags, Lock, Copy, RotateCw, FlipHorizontal2, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Trash2, Link2, Compass, Boxes, Tags, Lock, Unlock, Copy, RotateCw, FlipHorizontal2, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DOOR_3D_STYLES, WINDOW_3D_STYLES } from '../engine/sample3dCatalog';
 import { ROOF_STYLES_META, ROOF_ADDONS_META } from '../engine/roofGeometry';
 import { STAIR_STYLES_META, computeStairMetrics, getSortedLevels } from '../engine/stairGeometry';
@@ -28,7 +28,14 @@ import {
   getFloorTilePreviewDataUrl,
 } from '../engine/floorTileStudio';
 import { MOULDING_CATALOG, getMouldingMeta } from '../engine/mouldingCatalog';
-import { ELECTRICITY_CATALOG, PVC_PIPE_CATALOG, getElectricityMeta, getPvcPipeMeta } from '../engine/mepPropertyCatalog';
+import {
+  ELECTRICITY_CATALOG,
+  PVC_PIPE_CATALOG,
+  PIPE_FITTING_OPTIONS,
+  getElectricityMeta,
+  getPvcPipeMeta,
+  buildAutoElectricityCables,
+} from '../engine/mepPropertyCatalog';
 import { SENG_ROOF_CATALOG, GENTENG_ROOF_CATALOG, ROOF_TRUSS_MATERIALS, SENG_ROOF_COLORS, getSengRoofMeta } from '../engine/sengRoofCatalog';
 import { POOL_STYLES_META, POOL_LED_COLORS, computePoolMetrics } from '../engine/poolGeometry';
 import {
@@ -40,6 +47,12 @@ import {
   getCementHexByTone,
 } from '../engine/pbrTextureStudio';
 import { useBimStore } from '../store/useBimStore';
+import {
+  createFloorLabel,
+  syncWallsToFloorLabels,
+  computeLevelReferenceWallTopY,
+  computeLabelWallHeight,
+} from '../engine/floorLabelEngine';
 import GithubModelCatalogSection from './GithubModelCatalogSection';
 import { calculateElementQuantity } from '../utils/rabCalculator';
 import {
@@ -93,6 +106,7 @@ export default function PropertiesPanel() {
   const resetSelectedRoofToRect = useBimStore((s) => s.resetSelectedRoofToRect);
   const startJoinFromSelectedWall = useBimStore((s) => s.startJoinFromSelectedWall);
   const deleteElement = useBimStore((s) => s.deleteElement);
+  const toggleElementLock = useBimStore((s) => s.toggleElementLock);
   const duplicateSelectedElement = useBimStore((s) => s.duplicateSelectedElement);
   const rotateSelected90 = useBimStore((s) => s.rotateSelected90);
   const mirrorSelectedX = useBimStore((s) => s.mirrorSelectedX);
@@ -101,6 +115,11 @@ export default function PropertiesPanel() {
   const setShowSampleAssetsModal = useBimStore((s) => s.setShowSampleAssetsModal);
   const enablePbrTextures = useBimStore((s) => s.enablePbrTextures);
   const togglePbrTextures = useBimStore((s) => s.togglePbrTextures);
+  const [activeFloorLabelId, setActiveFloorLabelId] = React.useState('__full__');
+
+  React.useEffect(() => {
+    setActiveFloorLabelId('__full__');
+  }, [selectedId]);
 
   // v16.1: Tombol panah kanan kecil saat Properties Inspector di-minimize ke kiri
   if (propertiesPanelCollapsed) {
@@ -749,6 +768,21 @@ export default function PropertiesPanel() {
             title="Mirror X (MM)"
           >
             <FlipHorizontal2 size={13} />
+          </button>
+          <button
+            onClick={() => toggleElementLock(selected.id)}
+            className={`p-1.5 rounded transition ${
+              selected.locked
+                ? 'bg-amber-600/80 text-white hover:bg-amber-500'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+            title={
+              selected.locked
+                ? 'Elemen Dikunci (AI Anchor) — klik untuk buka kunci'
+                : 'Kunci Elemen (AI tidak boleh mengubah/menghapus)'
+            }
+          >
+            {selected.locked ? <Lock size={13} /> : <Unlock size={13} />}
           </button>
           <button
             onClick={() => deleteElement(selected.id)}
@@ -2386,6 +2420,648 @@ export default function PropertiesPanel() {
         );
       })()}
 
+      {/* Elevasi & Kemiringan Tanah / Pelat + Part Label Lantai (Tersedia di SEMUA versi: Free, Pro, Enterprise) */}
+      {selected.type === 'floor' && (() => {
+        const levelObj = levels.find((l) => l.id === selected.levelId);
+        const baseLevelElev = Number(levelObj?.elevation) || 0;
+        const slabW = Math.max(0.1, Number(selected.dimensions?.[0]) || 1);
+        const slabH = Math.max(0.05, Number(selected.dimensions?.[1]) || 0.2);
+        const slabD = Math.max(0.1, Number(selected.dimensions?.[2]) || 1);
+        const currentYaw = Number(selected.rotation?.[1]) || 0;
+        const floorLabels = Array.isArray(selected.floorLabels) ? selected.floorLabels : [];
+        const activeLabel =
+          activeFloorLabelId !== '__full__'
+            ? floorLabels.find((l) => l.id === activeFloorLabelId) || null
+            : null;
+        const isEditingLabel = Boolean(activeLabel);
+        const refWallTopY = computeLevelReferenceWallTopY(elements, selected.levelId, baseLevelElev);
+
+        const targetW = isEditingLabel ? Math.max(0.4, Number(activeLabel.widthM) || 2) : slabW;
+        const targetD = isEditingLabel ? Math.max(0.4, Number(activeLabel.depthM) || 2) : slabD;
+        const curElevOffset = isEditingLabel
+          ? Number(activeLabel.elevationOffset) || 0
+          : selected.elevationOffset !== undefined && Number.isFinite(Number(selected.elevationOffset))
+            ? Number(selected.elevationOffset)
+            : Number((selected.position[1] + slabH / 2 - baseLevelElev).toFixed(3));
+        const curSlopeX = isEditingLabel
+          ? Number(activeLabel.slopeXDeg) || 0
+          : selected.slopeXDeg !== undefined && Number.isFinite(Number(selected.slopeXDeg))
+            ? Number(selected.slopeXDeg)
+            : Number((((Number(selected.rotation?.[2]) || 0) * 180) / Math.PI).toFixed(1));
+        const curSlopeZ = isEditingLabel
+          ? Number(activeLabel.slopeZDeg) || 0
+          : selected.slopeZDeg !== undefined && Number.isFinite(Number(selected.slopeZDeg))
+            ? Number(selected.slopeZDeg)
+            : Number(((-(Number(selected.rotation?.[0]) || 0) * 180) / Math.PI).toFixed(1));
+        const autoSyncWallsFlag = isEditingLabel
+          ? activeLabel.autoSyncWalls !== false
+          : selected.autoSyncWalls !== false;
+        const previewWallH = computeLabelWallHeight(
+          isEditingLabel
+            ? activeLabel
+            : { elevationOffset: curElevOffset, wallHeightOverride: null },
+          baseLevelElev,
+          refWallTopY
+        );
+
+        const topElevY = baseLevelElev + curElevOffset;
+        const deltaYX = Math.tan((curSlopeX * Math.PI) / 180) * targetW;
+        const deltaYZ = Math.tan((curSlopeZ * Math.PI) / 180) * targetD;
+
+        const commitFloorWithWallSync = (floorPatch, desc, syncOptions = {}) => {
+          const storeState = useBimStore.getState();
+          const curEls = storeState.elements;
+          const updatedFloor = { ...selected, ...floorPatch };
+          const baseList = curEls.map((el) => (el.id === selected.id ? updatedFloor : el));
+          const syncRes = syncWallsToFloorLabels(baseList, updatedFloor, baseLevelElev, {
+            syncFullSlab: updatedFloor.autoSyncWalls !== false,
+            ...syncOptions,
+          });
+          storeState._commitElements(syncRes.elements, desc);
+        };
+
+        const patchActiveLabel = (patch, desc = 'Edit Label Lantai') => {
+          if (!activeLabel) return;
+          const nextLabels = floorLabels.map((l) => (l.id === activeLabel.id ? { ...l, ...patch } : l));
+          commitFloorWithWallSync({ floorLabels: nextLabels }, desc);
+        };
+
+        const handleAddFloorLabel = () => {
+          const nextLbl = createFloorLabel(selected, floorLabels.length, {
+            name: `Label ${floorLabels.length + 1}`,
+          });
+          const nextLabels = [...floorLabels, nextLbl];
+          setActiveFloorLabelId(nextLbl.id);
+          commitFloorWithWallSync(
+            { floorLabels: nextLabels, activeFloorLabelId: nextLbl.id },
+            `Tambah ${nextLbl.name} pada ${selected.name}`
+          );
+        };
+
+        const handleDeleteFloorLabel = () => {
+          if (!activeLabel) return;
+          const nextLabels = floorLabels.filter((l) => l.id !== activeLabel.id);
+          setActiveFloorLabelId('__full__');
+          commitFloorWithWallSync(
+            { floorLabels: nextLabels, activeFloorLabelId: '__full__' },
+            `Hapus ${activeLabel.name} dari ${selected.name}`
+          );
+        };
+
+        const applyElevOffset = (val) => {
+          const clamped = Number(Math.max(-5, Math.min(10, Number(val) || 0)).toFixed(3));
+          if (isEditingLabel) {
+            patchActiveLabel({ elevationOffset: clamped }, `Elevasi ${activeLabel.name} (${clamped >= 0 ? '+' : ''}${clamped}m)`);
+          } else {
+            commitFloorWithWallSync(
+              {
+                elevationOffset: clamped,
+                position: [
+                  selected.position[0],
+                  Number((baseLevelElev - slabH / 2 + clamped).toFixed(3)),
+                  selected.position[2],
+                ],
+              },
+              `Elevasi ${selected.name} (${clamped >= 0 ? '+' : ''}${clamped}m)`
+            );
+          }
+        };
+
+        const applySlope = (nextXDeg, nextZDeg) => {
+          const sx = Number(Math.max(-30, Math.min(30, Number(nextXDeg) || 0)).toFixed(2));
+          const sz = Number(Math.max(-30, Math.min(30, Number(nextZDeg) || 0)).toFixed(2));
+          if (isEditingLabel) {
+            patchActiveLabel({ slopeXDeg: sx, slopeZDeg: sz }, `Kemiringan ${activeLabel.name}`);
+          } else {
+            updateElement(selected.id, {
+              slopeXDeg: sx,
+              slopeZDeg: sz,
+              rotation: [
+                Number(((-sz * Math.PI) / 180).toFixed(4)),
+                currentYaw,
+                Number(((sx * Math.PI) / 180).toFixed(4)),
+              ],
+            });
+          }
+        };
+
+        return (
+          <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/50 space-y-2.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-bold uppercase text-amber-300">
+                Elevasi &amp; Kemiringan Tanah / Pelat
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[9px] font-mono font-bold text-amber-200 whitespace-nowrap">
+                Top {topElevY >= 0 ? '+' : ''}{topElevY.toFixed(2)}m
+              </span>
+            </div>
+
+            {/* Dropdown Label Lantai (1 Pelat -> Banyak Part Label) */}
+            <div className="p-2 rounded-lg bg-slate-950/75 border border-emerald-500/40 space-y-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold text-emerald-300 uppercase">
+                  Label Lantai ({floorLabels.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleAddFloorLabel}
+                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-[9.5px] font-bold text-white transition"
+                  >
+                    + Tambah Label
+                  </button>
+                  {isEditingLabel && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteFloorLabel}
+                      className="px-1.5 py-0.5 rounded bg-rose-900/70 hover:bg-rose-800 border border-rose-500/50 text-[9.5px] font-bold text-rose-200 transition"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <select
+                value={activeLabel ? activeLabel.id : '__full__'}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setActiveFloorLabelId(nextId);
+                  updateElement(selected.id, { activeFloorLabelId: nextId });
+                }}
+                className="w-full px-2 py-1 rounded bg-slate-900 border border-emerald-500/40 text-[11px] font-semibold text-emerald-100 focus:outline-none focus:border-emerald-400"
+              >
+                <option value="__full__">Pelat Penuh (Default — {slabW.toFixed(1)}×{slabD.toFixed(1)}m)</option>
+                {floorLabels.map((lbl) => (
+                  <option key={lbl.id} value={lbl.id}>
+                    {lbl.name} ({Number(lbl.widthM).toFixed(1)}×{Number(lbl.depthM).toFixed(1)}m • {(Number(lbl.elevationOffset) || 0) >= 0 ? '+' : ''}{(Number(lbl.elevationOffset) || 0).toFixed(2)}m)
+                  </option>
+                ))}
+              </select>
+
+              {isEditingLabel && (
+                <div className="space-y-1.5 pt-1 border-t border-emerald-500/20">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[9.5px] text-slate-400 shrink-0">Nama</label>
+                    <input
+                      type="text"
+                      value={activeLabel.name}
+                      onChange={(e) => patchActiveLabel({ name: e.target.value }, 'Ubah Nama Label Lantai')}
+                      className="flex-1 min-w-0 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="text-[9px] text-slate-400 block">
+                      Offset X (m)
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={activeLabel.offsetX}
+                        onChange={(e) => patchActiveLabel({ offsetX: Number(e.target.value) || 0 }, 'Geser X Label Lantai')}
+                        className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                      />
+                    </label>
+                    <label className="text-[9px] text-slate-400 block">
+                      Offset Z (m)
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={activeLabel.offsetZ}
+                        onChange={(e) => patchActiveLabel({ offsetZ: Number(e.target.value) || 0 }, 'Geser Z Label Lantai')}
+                        className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                      />
+                    </label>
+                    <label className="text-[9px] text-slate-400 block">
+                      Lebar W (m)
+                      <input
+                        type="number"
+                        min="0.4"
+                        step="0.1"
+                        value={activeLabel.widthM}
+                        onChange={(e) => patchActiveLabel({ widthM: Math.max(0.4, Number(e.target.value) || 1) }, 'Ubah Lebar Label Lantai')}
+                        className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                      />
+                    </label>
+                    <label className="text-[9px] text-slate-400 block">
+                      Panjang D (m)
+                      <input
+                        type="number"
+                        min="0.4"
+                        step="0.1"
+                        value={activeLabel.depthM}
+                        onChange={(e) => patchActiveLabel({ depthM: Math.max(0.4, Number(e.target.value) || 1) }, 'Ubah Panjang Label Lantai')}
+                        className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <label className="text-[9px] text-slate-300 flex-1">
+                      Override Tinggi Tembok (m, opsional)
+                      <input
+                        type="number"
+                        min="0.5"
+                        max="12"
+                        step="0.1"
+                        placeholder={`Auto (${previewWallH.toFixed(2)}m)`}
+                        value={activeLabel.wallHeightOverride ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          patchActiveLabel(
+                            { wallHeightOverride: raw === '' ? null : Math.max(0.5, Math.min(12, Number(raw) || 0.5)) },
+                            'Override Tinggi Tembok Label'
+                          );
+                        }}
+                        className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-cyan-200 placeholder:text-slate-500"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                <label className="flex items-center gap-1.5 text-[9.5px] text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncWallsFlag}
+                    onChange={(e) => {
+                      const nextVal = e.target.checked;
+                      if (isEditingLabel) {
+                        patchActiveLabel({ autoSyncWalls: nextVal }, 'Toggle Kunci Puncak Tembok');
+                      } else {
+                        commitFloorWithWallSync({ autoSyncWalls: nextVal }, 'Toggle Kunci Puncak Tembok');
+                      }
+                    }}
+                    className="accent-emerald-400"
+                  />
+                  <span>Tembok Ikut Otomatis (Kunci Puncak)</span>
+                </label>
+                <span className="text-[9px] font-mono font-bold text-cyan-300 whitespace-nowrap">
+                  T.Tembok {previewWallH.toFixed(2)}m
+                </span>
+              </div>
+              <p className="text-[9px] text-slate-400 leading-snug">
+                Lantai turun → tembok memanjang ke bawah (tanpa celah). Lantai naik → puncak tembok tetap terkunci rata di {refWallTopY.toFixed(2)}m.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-300">
+                  Beda Level {isEditingLabel ? `(${activeLabel.name})` : '(Pelat Penuh)'}
+                </span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="-5"
+                    max="10"
+                    value={curElevOffset}
+                    onChange={(e) => applyElevOffset(e.target.value)}
+                    className="w-20 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-[10px] text-amber-200"
+                  />
+                  <span className="text-slate-400 font-mono">m</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min="-2"
+                max="4"
+                step="0.05"
+                value={Math.max(-2, Math.min(4, curElevOffset))}
+                onChange={(e) => applyElevOffset(e.target.value)}
+                className="w-full accent-amber-400"
+              />
+              <div className="grid grid-cols-6 gap-1">
+                {[-0.3, -0.15, 0, 0.15, 0.3, 0.5].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => applyElevOffset(preset)}
+                    className={`py-0.5 rounded border text-[9px] font-mono transition ${
+                      Math.abs(curElevOffset - preset) < 0.01
+                        ? 'bg-amber-600 border-amber-300 text-white font-bold'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-amber-500/60'
+                    }`}
+                  >
+                    {preset > 0 ? `+${preset}` : preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-1.5 border-t border-amber-800/40">
+              <div>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-slate-300">Kemiringan X (Kiri ↔ Kanan)</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] font-mono text-cyan-300">
+                      ΔY {deltaYX >= 0 ? '+' : ''}{deltaYX.toFixed(2)}m
+                    </span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="-30"
+                      max="30"
+                      value={curSlopeX}
+                      onChange={(e) => applySlope(e.target.value, curSlopeZ)}
+                      className="w-20 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-[10px] text-cyan-200"
+                    />
+                    <span className="text-slate-400">°</span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min="-25"
+                  max="25"
+                  step="0.5"
+                  value={Math.max(-25, Math.min(25, curSlopeX))}
+                  onChange={(e) => applySlope(e.target.value, curSlopeZ)}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-slate-300">Kemiringan Z (Belakang ↔ Depan)</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] font-mono text-emerald-300">
+                      ΔY {deltaYZ >= 0 ? '+' : ''}{deltaYZ.toFixed(2)}m
+                    </span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="-30"
+                      max="30"
+                      value={curSlopeZ}
+                      onChange={(e) => applySlope(curSlopeX, e.target.value)}
+                      className="w-20 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-[10px] text-emerald-200"
+                    />
+                    <span className="text-slate-400">°</span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min="-25"
+                  max="25"
+                  step="0.5"
+                  value={Math.max(-25, Math.min(25, curSlopeZ))}
+                  onChange={(e) => applySlope(curSlopeX, e.target.value)}
+                  className="w-full accent-emerald-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => applySlope(0, 0)}
+                  className="py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9px] font-semibold text-slate-200"
+                >
+                  Datar (0°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySlope(0, -8)}
+                  className="py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9px] font-semibold text-emerald-200"
+                >
+                  Ramp Depan (-8°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySlope(0, 8)}
+                  className="py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9px] font-semibold text-emerald-200"
+                >
+                  Ramp Naik (+8°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySlope(-5, 0)}
+                  className="py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9px] font-semibold text-cyan-200"
+                >
+                  Miring Kiri (-5°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySlope(5, 0)}
+                  className="py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9px] font-semibold text-cyan-200"
+                >
+                  Miring Kanan (+5°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingLabel) {
+                      patchActiveLabel(
+                        { elevationOffset: 0, slopeXDeg: 0, slopeZDeg: 0, wallHeightOverride: null },
+                        `Reset Rata ${activeLabel.name}`
+                      );
+                    } else {
+                      commitFloorWithWallSync(
+                        {
+                          elevationOffset: 0,
+                          slopeXDeg: 0,
+                          slopeZDeg: 0,
+                          position: [
+                            selected.position[0],
+                            Number((baseLevelElev - slabH / 2).toFixed(3)),
+                            selected.position[2],
+                          ],
+                          rotation: [0, currentYaw, 0],
+                        },
+                        `Reset Rata ${selected.name}`
+                      );
+                    }
+                  }}
+                  className="py-1 rounded bg-amber-900/50 hover:bg-amber-800/60 border border-amber-500/40 text-[9px] font-bold text-amber-200"
+                >
+                  Reset Rata
+                </button>
+              </div>
+              <p className="text-[9.5px] text-slate-400 leading-snug">
+                Tips: Gunakan <strong className="text-emerald-300">+ Tambah Label</strong> untuk membagi 1 pelat lantai menjadi beberapa kotak elevasi/kemiringan terpisah (teras, kamar mandi turun, ramp carport) tanpa perlu menggambar pelat baru.
+              </p>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Custom Grid Lantai & Elevasi Per Sisi (Meter) */}
+      {selected.type === 'floor' && (() => {
+        const fw = Math.max(1, Number(selected.dimensions?.[0]) || 6);
+        const fd = Math.max(1, Number(selected.dimensions?.[2]) || 6);
+        const stepX = Number(selected.gridStepX) || 1.0;
+        const stepZ = Number(selected.gridStepZ) || 1.0;
+        const zones = Array.isArray(selected.elevationZones) ? selected.elevationZones : [];
+
+        const upsertSideZone = (side, widthM, deltaY) => {
+          const maxSpan = side === 'north' || side === 'south' ? fd : fw;
+          const cleanW = Math.max(0.2, Math.min(maxSpan, Number(widthM) || 1.5));
+          const cleanD = Math.max(-1.5, Math.min(2.5, Number(deltaY) || 0));
+          const sideLabel =
+            side === 'north' ? 'Belakang (-Z)' : side === 'south' ? 'Depan (+Z)' : side === 'west' ? 'Kiri (-X)' : 'Kanan (+X)';
+          const existingIdx = zones.findIndex((z) => z.side === side);
+          const next = [...zones];
+          const item = {
+            id: existingIdx >= 0 ? zones[existingIdx].id : `ez_${side}_${Date.now().toString(36)}`,
+            side,
+            widthM: Number(cleanW.toFixed(2)),
+            deltaY: Number(cleanD.toFixed(2)),
+            label: sideLabel,
+          };
+          if (existingIdx >= 0) next[existingIdx] = item;
+          else next.push(item);
+          updateElement(selected.id, { elevationZones: next, showCustomGrid: true });
+        };
+
+        const removeZone = (id) => {
+          updateElement(selected.id, { elevationZones: zones.filter((z) => z.id !== id) });
+        };
+
+        return (
+          <div className="p-2.5 rounded-lg bg-sky-950/30 border border-sky-500/45 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold text-sky-200">Grid Lantai &amp; Elevasi Sisi (Meter)</div>
+              <label className="flex items-center gap-1 text-[9.5px] text-sky-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selected.showCustomGrid)}
+                  onChange={(e) => updateElement(selected.id, { showCustomGrid: e.target.checked })}
+                  className="accent-sky-400"
+                />
+                <span>Tampil</span>
+              </label>
+            </div>
+
+            {/* Per-axis Grid Spacing */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[9.5px] text-slate-300 block mb-0.5">Jarak Grid X (m)</label>
+                <input
+                  type="number"
+                  min={0.25}
+                  max={20}
+                  step={0.25}
+                  value={stepX}
+                  onChange={(e) =>
+                    updateElement(selected.id, {
+                      gridStepX: Math.max(0.25, Math.min(20, Number(e.target.value) || 1)),
+                      showCustomGrid: true,
+                    })
+                  }
+                  className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="text-[9.5px] text-slate-300 block mb-0.5">Jarak Grid Z (m)</label>
+                <input
+                  type="number"
+                  min={0.25}
+                  max={20}
+                  step={0.25}
+                  value={stepZ}
+                  onChange={(e) =>
+                    updateElement(selected.id, {
+                      gridStepZ: Math.max(0.25, Math.min(20, Number(e.target.value) || 1)),
+                      showCustomGrid: true,
+                    })
+                  }
+                  className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] font-mono text-white"
+                />
+              </div>
+            </div>
+
+            {/* Quick preset side elevation buttons */}
+            <div className="space-y-1">
+              <div className="text-[9.5px] text-slate-400">Pilih Sisi untuk Elevasi (+0.15 m default):</div>
+              <div className="grid grid-cols-2 gap-1">
+                {[
+                  { id: 'north', label: 'Belakang (-Z)' },
+                  { id: 'south', label: 'Depan (+Z)' },
+                  { id: 'west', label: 'Kiri (-X)' },
+                  { id: 'east', label: 'Kanan (+X)' },
+                ].map((s) => {
+                  const active = zones.some((z) => z.side === s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() =>
+                        active
+                          ? removeZone(zones.find((z) => z.side === s.id).id)
+                          : upsertSideZone(s.id, s.id === 'north' || s.id === 'south' ? Math.min(2.0, fd * 0.35) : Math.min(2.0, fw * 0.35), 0.15)
+                      }
+                      className={`py-1 px-2 rounded border text-[9.5px] font-semibold transition ${
+                        active
+                          ? 'bg-emerald-600/35 border-emerald-400 text-emerald-100'
+                          : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active Elevation Zones Editor */}
+            {zones.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-sky-500/25">
+                {zones.map((z) => {
+                  const maxSpan = z.side === 'north' || z.side === 'south' ? fd : fw;
+                  return (
+                    <div key={z.id} className="p-2 rounded bg-slate-950/85 border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-bold text-emerald-300">{z.label || z.side}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeZone(z.id)}
+                          className="text-rose-300 hover:text-rose-200 font-bold"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="text-[9px] text-slate-400 block">
+                          Lebar Sisi (m)
+                          <input
+                            type="number"
+                            min={0.2}
+                            max={maxSpan}
+                            step={0.1}
+                            value={z.widthM}
+                            onChange={(e) => upsertSideZone(z.side, e.target.value, z.deltaY)}
+                            className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                          />
+                        </label>
+                        <label className="text-[9px] text-slate-400 block">
+                          Elevasi ± (m)
+                          <input
+                            type="number"
+                            min={-1.5}
+                            max={2.5}
+                            step={0.05}
+                            value={z.deltaY}
+                            onChange={(e) => upsertSideZone(z.side, z.widthM, e.target.value)}
+                            className="mt-0.5 w-full px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-mono text-white"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => updateElement(selected.id, { elevationZones: [] })}
+                  className="w-full py-1 rounded bg-slate-900 hover:bg-rose-950/70 border border-slate-700 text-[9.5px] font-semibold text-rose-200"
+                >
+                  Reset Semua Zona Elevasi
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* v30.0: STUDIO KERAMIK, MARMER, GRANIT & RESIN LANTAI (14 JENIS + 7 BENTUK POLA) */}
       {selected.type === 'floor' && (() => {
         const curTileId = selected.floorTileType || '';
@@ -3157,15 +3833,20 @@ export default function PropertiesPanel() {
         );
       })()}
 
-      {/* v31.0: Inspector ELECTRICITY (Lampu Neon / LED / MCB / Saklar) */}
+      {/* v31.0: Inspector ELECTRICITY (Lampu Neon / LED / MCB / Saklar Multi-Tombol & Auto-Kabel) */}
       {selected.type === 'electricity' && (() => {
         const meta = getElectricityMeta(selected.mepItemId);
+        const cableInfo = buildAutoElectricityCables(elements, levels);
+        const rab = calculateElementQuantity(selected, elements, materials, families, levels);
+        const isSwitch = meta.id === 'elec_switch_socket';
+        const isLamp = (selected.watts ?? meta.watts) > 0;
+        const gangs = Math.max(1, Math.min(4, Number(selected.switchGangs) || 1));
         return (
           <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-500/60 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase text-amber-300">⚡ ELECTRICITY</span>
               <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[9px] font-mono font-bold text-amber-200">
-                {selected.watts ?? meta.watts}W
+                {selected.watts ?? meta.watts}W • {cableInfo.mcbAmpere}A MCB
               </span>
             </div>
             <select
@@ -3185,6 +3866,36 @@ export default function PropertiesPanel() {
                 <option key={ec.id} value={ec.id}>{ec.name}</option>
               ))}
             </select>
+
+            {isSwitch && (
+              <div className="space-y-1 p-2 rounded-lg bg-slate-950/75 border border-amber-500/35">
+                <span className="text-[9.5px] font-bold text-amber-200 block">
+                  Jumlah Tombol Saklar (1 Saklar Multi-Tombol)
+                </span>
+                <div className="grid grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() =>
+                        updateElement(selected.id, {
+                          switchGangs: g,
+                          name: g > 1 ? `Saklar Seri (${g} Tombol)` : 'Saklar (1 Tombol)',
+                        })
+                      }
+                      className={`py-1 rounded border text-[10px] font-bold transition ${
+                        gangs === g
+                          ? 'bg-amber-500 border-amber-200 text-slate-950'
+                          : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-amber-400'
+                      }`}
+                    >
+                      {g} Tbl
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-1.5 text-[10px]">
               <div>
                 <span className="text-slate-400 block mb-0.5">Lokasi Penempatan</span>
@@ -3224,16 +3935,59 @@ export default function PropertiesPanel() {
                 Kabel: {concealedCables ? 'Inbow Plafon' : 'Outbow'}
               </button>
             </div>
-            <p className="text-[10px] text-amber-200/80 leading-snug">{meta.description}</p>
+            {isLamp && (
+              <button
+                type="button"
+                onClick={() => useBimStore.getState().addSeparateSwitchForLamp?.(selected.id)}
+                className="w-full py-1 rounded bg-emerald-700/80 hover:bg-emerald-600 border border-emerald-400/60 text-[10px] font-bold text-white transition"
+              >
+                + Tambah Saklar Terpisah (Pakai MCB Utama)
+              </button>
+            )}
+            <div className="p-2 rounded-lg bg-slate-950/75 border border-slate-800 space-y-0.5 text-[10px] font-mono">
+              {Number(rab.cableMeters) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Kabel Item Ini:</span>
+                  <span className="text-amber-300 font-bold">
+                    {Number(rab.cableMeters).toFixed(2)} m&apos; (Rp {Math.round(rab.cableCost || 0).toLocaleString('id-ID')})
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-400">RAB Item + Kabel:</span>
+                <span className="text-emerald-300 font-bold">Rp {Math.round(rab.totalCost).toLocaleString('id-ID')}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Total Kabel Auto:</span>
+                <span className="text-cyan-300 font-bold">{cableInfo.totalCableMeters} m&apos;</span>
+              </div>
+            </div>
+            <p className="text-[9.5px] text-amber-200/80 leading-snug">{meta.description}</p>
           </div>
         );
       })()}
 
-      {/* v31.0: Inspector PIPA PERALON PVC */}
+      {/* v31.0: Inspector PIPA PERALON PVC (Perpanjang, Sambungan T/Elbow/Cross & Auto-RAB) */}
       {selected.type === 'pvcPipe' && (() => {
         const meta = getPvcPipeMeta(selected.mepItemId);
+        const isVert = Boolean(meta.isVertical);
+        const curLen = Number((isVert ? selected.dimensions?.[1] : selected.dimensions?.[0]) || 1.6);
+        const curFitting = selected.pipeFitting || 'straight';
+        const rab = calculateElementQuantity(selected, elements, materials, families, levels);
+
+        const setPipeLength = (val) => {
+          const clamped = Number(Math.max(0.2, Math.min(20, Number(val) || 0.2)).toFixed(2));
+          const nextDims = [...(selected.dimensions || meta.defaultDimensions)];
+          if (isVert) nextDims[1] = clamped;
+          else nextDims[0] = clamped;
+          updateElement(selected.id, {
+            dimensions: nextDims,
+            name: `${meta.shortName} (${clamped}m)`,
+          });
+        };
+
         return (
-          <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-500/60 space-y-2">
+          <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-500/60 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase text-sky-300">🔧 PIPA PERALON PVC</span>
               <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-[9px] font-mono font-bold text-sky-200">
@@ -3256,7 +4010,87 @@ export default function PropertiesPanel() {
                 <option key={pc.id} value={pc.id}>{pc.name}</option>
               ))}
             </select>
-            <p className="text-[10px] text-sky-200/80 leading-snug">{meta.description}</p>
+
+            {/* Perpanjang / Atur Panjang Pipa */}
+            <div className="space-y-1 p-2 rounded-lg bg-slate-950/75 border border-sky-500/35">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-300 font-semibold">
+                  Panjang Pipa ({isVert ? 'Vertikal' : 'Horizontal'})
+                </span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0.2"
+                    max="20"
+                    step="0.1"
+                    value={curLen}
+                    onChange={(e) => setPipeLength(e.target.value)}
+                    className="w-20 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-[10.5px] text-cyan-200"
+                  />
+                  <span className="text-slate-400 font-mono">m</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min="0.2"
+                max="12"
+                step="0.1"
+                value={Math.min(12, curLen)}
+                onChange={(e) => setPipeLength(e.target.value)}
+                className="w-full accent-sky-400"
+              />
+              <div className="grid grid-cols-3 gap-1">
+                <button type="button" onClick={() => setPipeLength(curLen - 0.5)} className="py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9.5px] font-mono text-slate-200">−0.5m</button>
+                <button type="button" onClick={() => setPipeLength(curLen + 0.5)} className="py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[9.5px] font-mono text-sky-200">+0.5m</button>
+                <button type="button" onClick={() => setPipeLength(curLen + 1.0)} className="py-0.5 rounded bg-sky-700/70 hover:bg-sky-600 border border-sky-400/60 text-[9.5px] font-mono font-bold text-white">+1.0m</button>
+              </div>
+            </div>
+
+            {/* Jenis Sambungan / Fitting */}
+            <div>
+              <label className="text-[9.5px] font-bold text-slate-300 block mb-0.5">
+                Sambungan / Fitting pada Pipa
+              </label>
+              <select
+                value={curFitting}
+                onChange={(e) => updateElement(selected.id, { pipeFitting: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-white"
+              >
+                {PIPE_FITTING_OPTIONS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}{f.extraCost > 0 ? ` (+Rp ${f.extraCost.toLocaleString('id-ID')})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Tambah Cabang / Sambungan Terkoneksi */}
+            <div className="grid grid-cols-2 gap-1 text-[9.5px]">
+              <button type="button" onClick={() => useBimStore.getState().addConnectedPipeBranch?.(selected.id, 'pvc_tee')} className="py-1 rounded bg-sky-800/80 hover:bg-sky-700 border border-sky-400/50 font-bold text-white">
+                + Sambung T (Tee)
+              </button>
+              <button type="button" onClick={() => useBimStore.getState().addConnectedPipeBranch?.(selected.id, 'pvc_elbow_90')} className="py-1 rounded bg-sky-800/80 hover:bg-sky-700 border border-sky-400/50 font-bold text-white">
+                + Elbow 90°
+              </button>
+              <button type="button" onClick={() => useBimStore.getState().addConnectedPipeBranch?.(selected.id, isVert ? 'pvc_pipe_waste' : 'pvc_pipe_clean')} className="py-1 rounded bg-emerald-800/80 hover:bg-emerald-700 border border-emerald-400/50 font-bold text-white">
+                + Lanjut Pipa
+              </button>
+              <button type="button" onClick={() => useBimStore.getState().addConnectedPipeBranch?.(selected.id, 'pvc_valve')} className="py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-amber-200">
+                + Stop Kran
+              </button>
+            </div>
+
+            <div className="p-2 rounded-lg bg-slate-950/75 border border-slate-800 space-y-0.5 text-[10px] font-mono">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Panjang / Qty RAB:</span>
+                <span className="text-cyan-300 font-bold">{rab.quantity} {rab.unit}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Estimasi Biaya:</span>
+                <span className="text-emerald-300 font-bold">Rp {Math.round(rab.totalCost).toLocaleString('id-ID')}</span>
+              </div>
+            </div>
+            <p className="text-[9.5px] text-sky-200/80 leading-snug">{meta.description}</p>
           </div>
         );
       })()}
@@ -3459,29 +4293,187 @@ export default function PropertiesPanel() {
         </div>
       )}
 
-      {/* v34.2: Properti Zona Ruang */}
-      {selected.type === 'room' && (
-        <div className="p-3 rounded-xl bg-emerald-950/35 border border-emerald-600/60 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase text-emerald-300">Properti Zona Ruang</span>
-            <span className="font-mono text-[10px] font-bold text-emerald-200">
-              {(selected.dimensions[0] * selected.dimensions[2]).toFixed(1)} m²
-            </span>
+      {/* v34.2+: Properti Zona Ruang & Koneksi Pelat Lantai (Elevasi / Kemiringan Langsung!) */}
+      {selected.type === 'room' && (() => {
+        const sameLevelFloors = elements.filter((e) => e.type === 'floor' && e.levelId === selected.levelId);
+        // Auto-detect parent floor underneath room center if not explicitly assigned
+        const autoParent = sameLevelFloors.find((fl) => {
+          const fw = (fl.dimensions?.[0] || 4) / 2;
+          const fd = (fl.dimensions?.[2] || 4) / 2;
+          return (
+            Math.abs((selected.position?.[0] || 0) - (fl.position?.[0] || 0)) <= fw + 0.5 &&
+            Math.abs((selected.position?.[2] || 0) - (fl.position?.[2] || 0)) <= fd + 0.5
+          );
+        });
+        const activeParent =
+          sameLevelFloors.find((fl) => fl.id === selected.parentFloorId) || autoParent || sameLevelFloors[0] || null;
+        const elevOff = Number(selected.elevationOffset ?? 0);
+        const slopeX = Number(selected.slopeXDeg ?? 0);
+        const slopeZ = Number(selected.slopeZDeg ?? 0);
+        const baseTopY = activeParent
+          ? (activeParent.position?.[1] || 0) + (activeParent.dimensions?.[1] || 0.2) / 2
+          : (levels.find((l) => l.id === selected.levelId)?.elevation ?? 0);
+        const slabThick = Math.max(0.04, Number(selected.slabThickness || 0.08));
+
+        const applyRoomElev = (nextElev, nextSX = slopeX, nextSZ = slopeZ, parentId = activeParent?.id || null) => {
+          const ce = Math.max(-1.5, Math.min(2.5, Number(nextElev) || 0));
+          const sx = Math.max(-25, Math.min(25, Number(nextSX) || 0));
+          const sz = Math.max(-25, Math.min(25, Number(nextSZ) || 0));
+          const hasElevOrSlope = Math.abs(ce) > 0.005 || Math.abs(sx) > 0.05 || Math.abs(sz) > 0.05;
+          updateElement(selected.id, {
+            parentFloorId: parentId,
+            elevationOffset: Number(ce.toFixed(3)),
+            slopeXDeg: Number(sx.toFixed(1)),
+            slopeZDeg: Number(sz.toFixed(1)),
+            slabThickness: slabThick,
+            showAsRealSlab: hasElevOrSlope,
+            position: [
+              selected.position[0],
+              Number((baseTopY + (hasElevOrSlope ? ce / 2 : 0.04)).toFixed(3)),
+              selected.position[2],
+            ],
+            dimensions: [
+              selected.dimensions[0],
+              Number((hasElevOrSlope ? Math.max(slabThick, Math.abs(ce)) : 0.05).toFixed(3)),
+              selected.dimensions[2],
+            ],
+            rotation: [
+              Number(((sz * Math.PI) / 180).toFixed(4)),
+              selected.rotation?.[1] || 0,
+              Number(((sx * Math.PI) / 180).toFixed(4)),
+            ],
+          });
+        };
+
+        const snapRoomToParentGrid = () => {
+          if (!activeParent) return;
+          const gx = Math.max(0.25, Number(activeParent.gridStepX) || 1.0);
+          const gz = Math.max(0.25, Number(activeParent.gridStepZ) || 1.0);
+          const sx = Math.round(selected.position[0] / gx) * gx;
+          const sz = Math.round(selected.position[2] / gz) * gz;
+          const sw = Math.max(gx, Math.round(selected.dimensions[0] / gx) * gx);
+          const sd = Math.max(gz, Math.round(selected.dimensions[2] / gz) * gz);
+          updateElement(selected.id, {
+            parentFloorId: activeParent.id,
+            position: [Number(sx.toFixed(3)), selected.position[1], Number(sz.toFixed(3))],
+            dimensions: [Number(sw.toFixed(3)), selected.dimensions[1], Number(sd.toFixed(3))],
+          });
+        };
+
+        return (
+          <div className="p-3 rounded-xl bg-emerald-950/35 border border-emerald-600/60 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase text-emerald-300">Zona Ruang &amp; Elevasi Lantai</span>
+              <span className="font-mono text-[10px] font-bold text-emerald-200">
+                {(selected.dimensions[0] * selected.dimensions[2]).toFixed(1)} m²
+              </span>
+            </div>
+
+            <div>
+              <span className="text-[10px] text-slate-400 block mb-1">Fungsi Ruangan</span>
+              <select
+                value={selected.roomFunction || 'Ruang Tamu / Keluarga'}
+                onChange={(e) =>
+                  updateElement(selected.id, {
+                    roomFunction: e.target.value,
+                    name: `${e.target.value} (${selected.dimensions[0]}×${selected.dimensions[2]}m)`,
+                  })
+                }
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
+              >
+                {['Ruang Tamu / Keluarga', 'Kamar Tidur Utama', 'Kamar Tidur Anak', 'Dapur & Ruang Makan', 'Kamar Mandi / WC', 'Teras / Balkon', 'Garasi / Carport', 'Ruang Kerja / Kantor'].map((fn) => (
+                  <option key={fn} value={fn}>{fn}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="pt-2 border-t border-emerald-500/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-emerald-200">Pelat Lantai Induk</span>
+                {activeParent && (
+                  <button
+                    type="button"
+                    onClick={snapRoomToParentGrid}
+                    className="px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-[9px] font-bold text-white"
+                  >
+                    Snap Grid ({activeParent.gridStepX || 1}×{activeParent.gridStepZ || 1}m)
+                  </button>
+                )}
+              </div>
+              <select
+                value={activeParent?.id || ''}
+                onChange={(e) => applyRoomElev(elevOff, slopeX, slopeZ, e.target.value || null)}
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-white"
+              >
+                <option value="">— Tanpa tautan pelat —</option>
+                {sameLevelFloors.map((fl) => (
+                  <option key={fl.id} value={fl.id}>{fl.name}</option>
+                ))}
+              </select>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="text-[9px] text-slate-300 block">
+                  Elevasi ± (m)
+                  <input
+                    type="number"
+                    step={0.05}
+                    min={-1.5}
+                    max={2.5}
+                    value={elevOff}
+                    onChange={(e) => applyRoomElev(e.target.value, slopeX, slopeZ)}
+                    className="mt-0.5 w-full px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[10.5px] font-mono text-white"
+                  />
+                </label>
+                <label className="text-[9px] text-slate-300 block">
+                  Miring X (°)
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={-25}
+                    max={25}
+                    value={slopeX}
+                    onChange={(e) => applyRoomElev(elevOff, e.target.value, slopeZ)}
+                    className="mt-0.5 w-full px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[10.5px] font-mono text-white"
+                  />
+                </label>
+                <label className="text-[9px] text-slate-300 block">
+                  Miring Z (°)
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={-25}
+                    max={25}
+                    value={slopeZ}
+                    onChange={(e) => applyRoomElev(elevOff, slopeX, e.target.value)}
+                    className="mt-0.5 w-full px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[10.5px] font-mono text-white"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: '-0.10m', val: -0.1 },
+                  { label: 'Rata 0m', val: 0 },
+                  { label: '+0.15m', val: 0.15 },
+                  { label: '+0.30m', val: 0.3 },
+                ].map((q) => (
+                  <button
+                    key={q.label}
+                    type="button"
+                    onClick={() => applyRoomElev(q.val, slopeX, slopeZ)}
+                    className="py-1 rounded bg-slate-900 hover:bg-emerald-900/60 border border-slate-700 text-[9px] font-mono text-emerald-200"
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[9px] text-slate-400 leading-snug">
+                Label hijau ini otomatis terhubung ke pelat lantai di bawahnya. Ubah Elevasi/Miring untuk langsung membuat panggung, teras turun, carport miring, atau kontur tanah tepat seukuran kotak ini.
+              </p>
+            </div>
           </div>
-          <div>
-            <span className="text-[10px] text-slate-400 block mb-1">Fungsi Ruangan</span>
-            <select
-              value={selected.roomFunction || 'Ruang Tamu / Keluarga'}
-              onChange={(e) => updateElement(selected.id, { roomFunction: e.target.value, name: `${e.target.value} (${selected.dimensions[0]}×${selected.dimensions[2]}m)` })}
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-            >
-              {['Ruang Tamu / Keluarga', 'Kamar Tidur Utama', 'Kamar Tidur Anak', 'Dapur & Ruang Makan', 'Kamar Mandi / WC', 'Teras / Balkon', 'Garasi / Carport', 'Ruang Kerja / Kantor'].map((fn) => (
-                <option key={fn} value={fn}>{fn}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Custom Family Selector */}
       {selected.type === 'family' && (

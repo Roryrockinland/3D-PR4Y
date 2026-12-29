@@ -1,5 +1,28 @@
 import { create } from 'zustand';
 
+const SWARM_HISTORY_KEY = '3d-pr4y:ai-swarm-history:v1';
+const MAX_HISTORY_ITEMS = 12;
+
+function loadSwarmHistory() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SWARM_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY_ITEMS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSwarmHistory(items) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SWARM_HISTORY_KEY, JSON.stringify((items || []).slice(0, MAX_HISTORY_ITEMS)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const PHASE_DEFS = [
   { order: 0, name: 'Pondasi & Pelat', cursorName: 'AI-Pondasi', color: '#f59e0b', types: ['foundation', 'pool', 'floor'] },
   { order: 1, name: 'Struktur Kolom & Balok', cursorName: 'AI-Struktur', color: '#fb7185', types: ['column', 'beam'] },
@@ -145,31 +168,74 @@ function buildSchedule(elements = [], levels = []) {
   };
 }
 
+const initialHistory = loadSwarmHistory();
+
 export const useAiBuildStore = create((set, get) => ({
   active: false,
+  hudDismissed: false,
   buildId: 0,
-  projectName: '',
+  projectName: initialHistory[0]?.projectName || '',
   phaseName: '',
   phaseIndex: 0,
   phaseTotal: 0,
   speedMultiplier: 1,
   elapsedMs: 0,
   totalDurationMs: 0,
-  totalCount: 0,
-  placedCount: 0,
+  totalCount: initialHistory[0]?.elementCount || 0,
+  placedCount: initialHistory[0]?.elementCount || 0,
   tasks: [],
   placedIds: {},
   activeCursors: [],
-  lastBuildPayload: null,
+  lastBuildPayload: initialHistory[0]?.payload || null,
+  buildHistory: initialHistory,
 
-  startBuild: ({ projectName = 'Proyek AI', levels = [], elements = [], speedMultiplier = 1 }) => {
+  saveBuildSnapshotToHistory: ({ projectName = 'Proyek AI', levels = [], elements = [] }) => {
+    if (!Array.isArray(elements) || elements.length === 0) return null;
+    const recordId = `swarm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const payload = { projectName, levels, elements };
+    const record = {
+      id: recordId,
+      projectName,
+      elementCount: elements.length,
+      levelCount: levels.length || 1,
+      savedAt: new Date().toISOString(),
+      payload,
+    };
+    const nextHistory = [record, ...(get().buildHistory || [])].slice(0, MAX_HISTORY_ITEMS);
+    persistSwarmHistory(nextHistory);
+    set({ buildHistory: nextHistory, lastBuildPayload: payload });
+    return recordId;
+  },
+
+  startBuild: ({ projectName = 'Proyek AI', levels = [], elements = [], speedMultiplier = 1, saveToHistory = true }) => {
     if (!Array.isArray(elements) || elements.length === 0) {
       set({ active: false, tasks: [], placedIds: {}, activeCursors: [] });
-      return;
+      return null;
     }
     const { tasks, totalDurationMs, phaseList } = buildSchedule(elements, levels);
+    const payload = { projectName, levels, elements };
+    let nextHistory = get().buildHistory || [];
+    let recordId = null;
+    if (saveToHistory) {
+      recordId = `swarm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const record = {
+        id: recordId,
+        projectName,
+        elementCount: elements.length,
+        levelCount: levels.length || 1,
+        savedAt: new Date().toISOString(),
+        payload,
+      };
+      nextHistory = [
+        record,
+        ...nextHistory.filter((item) => !(item.projectName === projectName && item.elementCount === elements.length)),
+      ].slice(0, MAX_HISTORY_ITEMS);
+      persistSwarmHistory(nextHistory);
+    }
+
     set((s) => ({
       active: true,
+      hudDismissed: false,
       buildId: s.buildId + 1,
       projectName,
       phaseName: phaseList[0]?.name || 'Membangun Model BIM',
@@ -183,15 +249,37 @@ export const useAiBuildStore = create((set, get) => ({
       tasks,
       placedIds: {},
       activeCursors: [],
-      lastBuildPayload: { projectName, levels, elements },
+      lastBuildPayload: payload,
+      buildHistory: nextHistory,
     }));
+    return recordId;
   },
 
   replayLastBuild: () => {
-    const last = get().lastBuildPayload;
+    const last = get().lastBuildPayload || get().buildHistory?.[0]?.payload;
     if (!last) return;
-    get().startBuild({ ...last, speedMultiplier: get().speedMultiplier });
+    get().startBuild({ ...last, speedMultiplier: get().speedMultiplier, saveToHistory: false });
   },
+
+  replayHistoryItem: (id) => {
+    const item = (get().buildHistory || []).find((x) => x.id === id);
+    if (!item?.payload) return;
+    get().startBuild({ ...item.payload, speedMultiplier: get().speedMultiplier, saveToHistory: false });
+  },
+
+  deleteBuildHistoryItem: (id) =>
+    set((s) => {
+      const next = (s.buildHistory || []).filter((x) => x.id !== id);
+      persistSwarmHistory(next);
+      return {
+        buildHistory: next,
+        lastBuildPayload: next[0]?.payload || null,
+        totalCount: next[0]?.elementCount || 0,
+      };
+    }),
+
+  dismissHud: () => set({ hudDismissed: true }),
+  showHud: () => set({ hudDismissed: false }),
 
   setSpeedMultiplier: (speed) => set({ speedMultiplier: speed === 2 ? 2 : 1 }),
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useBimStore } from '../store/useBimStore';
+import { getEditionEntitlements } from '../enterprise/licenseVerifier';
 import { CATEGORY_FOLDER_MAP, downloadAndCachePublicGithubModel, fetchPublicGithubCategoryModels, MAX_GLB_BYTES } from '../utils/githubModelCatalog';
 
 const LABELS = { door: 'Pintu', window: 'Jendela', furniture: 'Furnitur', sanitair: 'Sanitair' };
@@ -7,6 +8,9 @@ const LABELS = { door: 'Pintu', window: 'Jendela', furniture: 'Furnitur', sanita
 export default function PropertyGithubCatalog() {
   const selectedId = useBimStore((s) => s.selectedId);
   const selected = useBimStore((s) => s.elements.find((el) => el.id === s.selectedId));
+  const licenseInfo = useBimStore((s) => s.licenseInfo);
+  const edition = getEditionEntitlements(licenseInfo);
+  const [policy, setPolicy] = useState(null);
   const [category, setCategory] = useState('door');
   const [items, setItems] = useState([]);
   const [modes, setModes] = useState({});
@@ -19,6 +23,28 @@ export default function PropertyGithubCatalog() {
 
   useEffect(() => {
     let alive = true;
+    fetch('/api/v1/features/policy', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d?.policy) setPolicy(d.policy);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const canUpdateCatalog = Boolean(
+    edition.canUpdateModels ||
+    (policy && policy.offlineAllowUpdates === true)
+  );
+
+  useEffect(() => {
+    if (!canUpdateCatalog) {
+      setLoading(false);
+      setItems([]);
+      setMessage('Mode Offline / Gratis: hanya dapat memakai fitur bawaan tanpa update. Aktifkan lisensi Pro atau Enterprise untuk update model 3D.');
+      return;
+    }
+    let alive = true;
     setLoading(true);
     setItems([]);
     setMessage('');
@@ -27,7 +53,7 @@ export default function PropertyGithubCatalog() {
     }).catch((err) => { if (alive) setMessage(err.message || 'Gagal membaca katalog.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [category, revision]);
+  }, [category, revision, canUpdateCatalog]);
 
   const compatible = selected && (category === 'door' ? selected.type === 'door' : category === 'window' ? selected.type === 'window' : selected.type === 'family');
   const apply = async (item) => {
@@ -59,8 +85,15 @@ export default function PropertyGithubCatalog() {
   return (
     <section className="rounded-xl border border-cyan-700/60 bg-slate-950/80 p-2 space-y-2 text-xs" aria-label="Katalog model GitHub">
       <div className="flex items-center justify-between gap-2">
-        <strong className="text-cyan-300">Katalog model publik</strong>
-        <button type="button" className="text-sky-300 hover:text-white" onClick={() => { setFailedImages({}); setRevision((n) => n + 1); }} disabled={loading}>Muat ulang</button>
+        <strong className="text-cyan-300">
+          Katalog model 3D{' '}
+          <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold bg-purple-700/60 text-purple-100 uppercase">
+            {edition.editionTier}
+          </span>
+        </strong>
+        {canUpdateCatalog ? (
+          <button type="button" className="text-sky-300 hover:text-white" onClick={() => { setFailedImages({}); setRevision((n) => n + 1); }} disabled={loading}>Muat ulang</button>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-1">
         {Object.keys(CATEGORY_FOLDER_MAP).map((key) => <button type="button" key={key} onClick={() => setCategory(key)} aria-pressed={category === key} className={`px-2 py-1 rounded ${category === key ? 'bg-cyan-700 text-white' : 'bg-slate-800 text-slate-300'}`}>{LABELS[key]}</button>)}

@@ -4,12 +4,13 @@ const EnterpriseWarningModal = React.lazy(() => import('../enterprise/Enterprise
 import {
   FilePlus2, Tags, ScanEye, Download, Upload, FileJson, Table2,
   Undo2, Redo2, History, ShieldAlert, LayoutGrid, Box, Columns2,
-  FileCode2, BookOpen, Copy, RotateCw, FlipHorizontal2, Sparkles, Printer, Award, Save, FolderOpen, ChevronDown, Wand2, Bot, Crown, Lock, Check, X, ScanLine
+  FileCode2, BookOpen, Copy, RotateCw, FlipHorizontal2, Sparkles, Printer, Award, Save, FolderOpen, ChevronDown, Wand2, Bot, Crown, Lock, Check, X, ScanLine, Home
 } from 'lucide-react';
 import { syncProjectToPortalServer } from '../utils/portalCloudSync';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 import { saveAutoSaveSnapshot } from '../utils/indexedDbStorage';
 import { useBimStore } from '../store/useBimStore';
+import { getEditionEntitlements } from '../enterprise/licenseVerifier';
 import LanguageSwitcher from './LanguageSwitcher';
 import UnifiedStudioMenu from './UnifiedStudioMenu';
 import { exportToStandaloneHTML } from '../utils/htmlExporter';
@@ -91,6 +92,8 @@ export default function RibbonToolbar() {
   const families = useBimStore((s) => s.families);
   const viewMode = useBimStore((s) => s.viewMode);
   const setViewMode = useBimStore((s) => s.setViewMode);
+  const dollhouseMode = useBimStore((s) => s.dollhouseMode);
+  const toggleDollhouseMode = useBimStore((s) => s.toggleDollhouseMode);
   const openPropertyStudio = useBimStore((s) => s.openPropertyStudio);
   const levels = useBimStore((s) => s.levels);
   const activeLevel = useBimStore((s) => s.activeLevel);
@@ -104,6 +107,7 @@ export default function RibbonToolbar() {
   const setRenderQualityMode = useBimStore((s) => s.setRenderQualityMode);
   const setShowEnterpriseWarning = useBimStore((s) => s.setShowEnterpriseWarning);
   const licenseInfo = useBimStore((s) => s.licenseInfo);
+  const editionEnt = getEditionEntitlements(licenseInfo);
   const clashes = useBimStore((s) => s.clashes);
 
   // History Timeline State & Actions
@@ -360,7 +364,7 @@ export default function RibbonToolbar() {
             <button
               onClick={() => setCommercialModal('aiArchitect', true)}
               className="h-7 flex items-center gap-1 px-2 rounded-md bg-gradient-to-r from-cyan-600/90 to-indigo-600/90 hover:from-cyan-500 hover:to-indigo-500 border border-cyan-400/60 text-[11px] font-bold text-white shadow-sm shadow-cyan-500/20 whitespace-nowrap transition"
-              title="Buka AI Architect & Civil Engine (Gemini, Claude, GPT, NVIDIA NIM, Custom, Offline)"
+              title="Buka AI Architect & Plan → 3D Auto Designer (Hosted AI, Gemini, Claude, GPT, Custom, Offline)"
             >
               <Bot size={12} />
               <span>AI Architect</span>
@@ -374,6 +378,17 @@ export default function RibbonToolbar() {
               <ScanLine size={12} />
               <span>Scan Denah</span>
             </button>
+
+            <a
+              href="/studio/index.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-7 flex items-center gap-1 px-2 rounded-md bg-violet-700/80 hover:bg-violet-600 border border-violet-400/70 text-[11px] font-bold text-white whitespace-nowrap transition shadow-sm"
+              title="Buka PR4Y Prop Studio mandiri (Editor 3D+2D Prop / Family di tab baru — sinkron ke tab ini + R2)"
+            >
+              <Wand2 size={12} className="text-violet-100" />
+              <span>Prop Studio</span>
+            </a>
           </div>
 
           {/* Dropdown Mode: 3D Biasa | V-Ray | Enterprise */}
@@ -400,6 +415,15 @@ export default function RibbonToolbar() {
                 }`}
               />
               <span>Mode</span>
+              {editionEnt.enterpriseActive ? (
+                <span className="px-1 py-0.2 rounded bg-violet-500/35 text-[8.5px] font-black text-violet-100">
+                  ENT
+                </span>
+              ) : editionEnt.proActive ? (
+                <span className="px-1 py-0.2 rounded bg-sky-500/35 text-[8.5px] font-black text-sky-100">
+                  PRO
+                </span>
+              ) : null}
               <ChevronDown size={11} className={`transition-transform ${showModeMenu ? 'rotate-180' : ''}`} />
             </button>
 
@@ -466,9 +490,13 @@ export default function RibbonToolbar() {
                   <div>
                     <div className="font-bold flex items-center gap-1.5">
                       <Crown size={13} className="text-violet-300" /> Enterprise
-                      {licenseInfo?.signature ? (
+                      {editionEnt.enterpriseActive ? (
                         <span className="px-1 py-0.2 rounded bg-emerald-500/30 text-[8.5px] font-black text-emerald-200">
-                          PRO
+                          ENT
+                        </span>
+                      ) : editionEnt.proActive ? (
+                        <span className="px-1 py-0.2 rounded bg-sky-500/30 text-[8.5px] font-black text-sky-200 flex items-center gap-0.5">
+                          <Lock size={8} /> PRO
                         </span>
                       ) : (
                         <span className="px-1 py-0.2 rounded bg-amber-500/25 text-[8.5px] font-black text-amber-200 flex items-center gap-0.5">
@@ -477,7 +505,11 @@ export default function RibbonToolbar() {
                       )}
                     </div>
                     <div className="text-[10px] text-violet-300/80">
-                      {licenseInfo?.companyName || 'Aktivasi license.json / token'}
+                      {editionEnt.enterpriseActive
+                        ? licenseInfo?.companyName || 'Enterprise Aktif'
+                        : editionEnt.proActive
+                        ? 'Lisensi Pro Web aktif (upgrade ENT)'
+                        : 'Aktivasi license.json / token'}
                     </div>
                   </div>
                   {renderQualityMode === 'enterprise' && <Check size={13} className="text-violet-300 shrink-0" />}
@@ -526,21 +558,18 @@ export default function RibbonToolbar() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={toggleDollhouseMode}
+              className={`h-full flex items-center gap-0.5 px-1.5 rounded text-[10.5px] font-semibold transition whitespace-nowrap ${
+                dollhouseMode ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-400 hover:text-amber-200'
+              }`}
+              title="Mode Dollhouse Cutaway (sembunyikan atap & plafon untuk lihat tata ruang & furnitur)"
+            >
+              <Home size={11} />
+              <span className="hidden xl:inline">Dollhouse</span>
+            </button>
           </div>
-
-          <button
-            onClick={() => openPropertyStudio()}
-            className={`h-7 flex items-center gap-0.5 px-1.5 rounded-md border text-[10.5px] font-semibold whitespace-nowrap transition ${
-              viewMode === 'prop'
-                ? 'bg-violet-600 border-violet-500 text-white'
-                : 'bg-slate-800 border-slate-700 text-violet-300 hover:bg-slate-700 hover:text-white'
-            }`}
-            title="Open the custom Property Studio to draw your own 3D/2D pattern"
-            aria-label="Open custom Property Studio"
-          >
-            <Wand2 size={11} />
-            <span>Prop</span>
-          </button>
 
           {/* Level Selector + + Lantai */}
           <div className="h-7 flex items-center bg-slate-800 border border-slate-700 rounded-md overflow-hidden shrink-0">

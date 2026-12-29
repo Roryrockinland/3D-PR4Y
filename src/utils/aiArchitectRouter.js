@@ -10,6 +10,15 @@ import {
   applyAiPatchToProject,
   enforceArchitecturalLayoutRules,
 } from '../engine/aiLayoutValidator.js';
+import {
+  buildDeterministicFloorplanFromBlueprint,
+  enforceSmartAiConstraints,
+} from '../engine/aiConstraintEngine.js';
+import {
+  getModelCalibrationHints,
+  runUnifiedAiQualityGate,
+} from '../engine/aiBlueprintEngine.js';
+import { computeTropicalOrientationAdvice } from '../engine/siteLandEngine.js';
 
 export { repairJsonString, applyAiPatchToProject };
 
@@ -17,12 +26,38 @@ const AI_CFG_KEY = 'pr4y_ai_router_config';
 const AI_SESSION_KEY = 'pr4y_ai_session_api_key';
 
 export const AI_PROVIDERS = [
+  { id: 'portal_hosted', name: 'PR4Y Hosted AI (Diatur Admin Panel)', defaultModel: 'default' },
   { id: 'gemini', name: 'Google Gemini (2.5 Flash Vision)', defaultModel: 'gemini-2.5-flash' },
   { id: 'claude', name: 'Anthropic Claude (Sonnet Vision)', defaultModel: 'claude-3-7-sonnet-latest' },
   { id: 'openai', name: 'OpenAI GPT-4o Vision', defaultModel: 'gpt-4o-mini' },
-  { id: 'nvidia_nim', name: 'NVIDIA NIM (build.nvidia.com)', defaultModel: 'meta/llama-3.2-11b-vision-instruct' },
   { id: 'proxy', name: 'Custom Proxy Server', defaultModel: 'default' },
 ];
+
+export async function fetchPortalHostedModels() {
+  if (typeof window === 'undefined') {
+    return { available: false, hostedAiAllowed: false, memberRoleId: null, memberRoleName: null, models: [], mockMode: false };
+  }
+  try {
+    const res = await fetch('/api/v1/ai/models', { credentials: 'include', cache: 'no-store' });
+    const ct = res.headers?.get?.('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return { available: false, hostedAiAllowed: false, memberRoleId: null, memberRoleName: null, models: [], mockMode: false };
+    }
+    const json = await res.json().catch(() => null);
+    const list = Array.isArray(json?.data) ? json.data : [];
+    const hostedAiAllowed = Boolean(json?.hostedAiAllowed);
+    return {
+      available: list.length > 0,
+      hostedAiAllowed,
+      memberRoleId: json?.memberRoleId || null,
+      memberRoleName: json?.memberRoleName || null,
+      models: list,
+      mockMode: Boolean(json?.mockMode),
+    };
+  } catch {
+    return { available: false, hostedAiAllowed: false, memberRoleId: null, memberRoleName: null, models: [], mockMode: false };
+  }
+}
 
 export function loadAiConfig() {
   const isLocalHost =
@@ -44,6 +79,10 @@ export function loadAiConfig() {
     const parsed = raw ? JSON.parse(raw) : {};
     const sessionKey = window.sessionStorage?.getItem(AI_SESSION_KEY) || '';
     const merged = { ...def, ...parsed };
+    if (merged.provider === 'nvidia_nim') {
+      merged.provider = 'gemini';
+      merged.model = 'gemini-2.5-flash';
+    }
     if (merged.sessionOnlyKey || (!merged.apiKey && sessionKey)) {
       merged.apiKey = sessionKey || merged.apiKey || '';
     }
@@ -82,7 +121,16 @@ export const PR4Y_AI_SYSTEM_PROMPT = [
   '- Setiap lantai bertingkat memiliki floor (tebal 0.16–0.2), ceiling (di bagian atas ruang), dinding eksterior + sekat ruangan, column di sudut struktur (0.25–0.35m), beam ring atas, foundation di bawah kolom/sudut.',
   '- Jika >= 2 lantai, tambahkan elemen stair yang menghubungkan L1 ke L2 (dan seterusnya).',
   '- Pintu (door) & Jendela (window): WAJIB memiliki hostId merujuk ke id dinding pada levelId yang SAMA, rotation sama dengan dinding host, offsetAlongWall diukur dari pusat dinding pada sumbu X lokal, sillHeight dari dasar dinding (pintu = 0, jendela = 0.9–1.0). Pastikan |offsetAlongWall| + lebar/2 <= panjangDinding/2, sillHeight + tinggi <= tinggiDinding, DAN beri jarak bersih minimal 0.30 m antar tepi pintu & jendela pada dinding yang sama (JANGAN menempel/overlap).',
-  '- Atap (roof): ditempatkan di level atap paling atas, duduk rapi di atas puncak dinding dengan overhang 0.5–0.8 m. Jika bangunan berbentuk huruf L gunakan "l_hip" / "l_gable"; huruf U gunakan "u_hip"; huruf T gunakan "t_hip".',
+  '- Atap (roof): WAJIB SELALU ADA minimal 1 elemen roof (kecuali user eksplisit meminta tanpa atap)! Ditempatkan di level atap paling atas, duduk rapi di atas puncak dinding dengan overhang 0.5–0.8 m. Jika bangunan berbentuk huruf L gunakan "l_hip" / "l_gable"; huruf U gunakan "u_hip"; huruf T gunakan "t_hip".',
+  '- KOLOM (column): tempatkan HANYA di sudut perimeter dan pertemuan dinding struktural. DILARANG meletakkan kolom berdiri sendiri di tengah ruang tamu/keluarga/kamar tanpa permintaan eksplisit atau tanda di denah.',
+  '- TERAS / BALKON: setiap area teras depan/samping WAJIB memiliki pelat floor sendiri di bawahnya + kolom sudut teras bila beratap.',
+  '- KATALOG FITUR LENGKAP 3D-PR4Y (gunakan properti ini bila relevan):',
+  '  * Elemen: wall, glassWall, door, window, floor, ceiling, roof, sengRoof, stair, column, beam, foundation, family, room, pool.',
+  '  * Material dinding: aci_plaster (default putih rapi), brick, hebel, concrete, wood_hpl.',
+  '  * Material lantai: tile, room_granite, marble, concrete, wood; floorTileType opsional; gridStepX, gridStepZ, showCustomGrid, elevationZones: [{ id, side: "north"|"south"|"west"|"east", widthM, deltaY }].',
+  '  * Material plafon: ceiling_gypsum; ceilingStyle: "flat" | "drop_led"; hasDownlights: true.',
+  '  * Atap: roofStyle ("hip"|"gable"|"l_hip"|"l_gable"|"u_hip"|"t_hip"|"flat"|"shed"|"dome"), roofCoveringType ("tile"|"seng"), tileStyle ("genteng_morando"|"genteng_metal"), pitchDeg (22–32), overhang (0.5–0.8).',
+  '  * Bukaan: doorStyle, windowStyle, swingDirection ("in_left"|"in_right"|"out_left"|"out_right"), sillHeight (door=0, window=0.9, KM=1.5).',
   '- Gunakan ruangan (room) untuk tiap zona ruang agar label & luas terhitung.',
   '- MATERIAL LOGIS (WAJIB): Jika user meminta "full acian", "plester", atau "cat", terapkan material aci_plaster/hebel HANYA pada elemen wall (dinding). JANGAN PERNAH memberi material aci_plaster/brick/concrete/cat pada window (WAJIB "glass"), glassWall (WAJIB "curtain_wall_glass"), door (WAJIB "wood"/"wood_hpl"), pool ("pool_mosaic"), atau roof ("roofTile"/"metalRoof").',
   'Format JSON WAJIB:',
@@ -98,6 +146,17 @@ export const PR4Y_AI_SYSTEM_PROMPT = [
   '  "civilNotes": ["Ringkasan tata ruang, struktur, sirkulasi udara & saran teknis singkat"]',
   '}',
   'Tipe elemen valid: wall, door, window, floor, ceiling, roof, sengRoof, stair, column, beam, foundation, family, room, pool.',
+  '- ATURAN WAJIB (BOLEH & TIDAK BOLEH):',
+  '  * TIDAK BOLEH ada ruangan tanpa pintu / terisolasi (setiap kamar, KM, dapur, mushola, ruang tamu wajib terhubung pintu dalam 1 alur jalan dari pintu utama!).',
+  '  * TIDAK BOLEH pintu atau jendela tertabrak/tertutup tembok tegak lurus (persimpangan T-junction) atau menempel sudut dinding (sisakan minimal 0.20 m dari sudut!).',
+  '  * TIDAK BOLEH jendela dipasang di dinding sekat dalam antar kamar (jendela HANYA boleh di dinding eksterior!).',
+  '  * TIDAK BOLEH kolom berdiri sendiri di tengah ruangan tanpa menyentuh dinding/balok.',
+  '  * TIDAK BOLEH furnitur menabrak dinding, melayang, atau menutup ayunan pintu (< 0.72 m).',
+  '  * BOLEH (dan disarankan) memakai mode "blueprint" sehingga mesin BFS 3D-PR4Y otomatis menghitung pintu penghubung 100% ruang, jarak T-junction aman, & atap rapat.',
+  '- MODE BLUEPRINT PINTAR (PALING DISARANKAN UNTUK DESAIN BARU AGAR 100% RAPI & BEBAS BENTROK):',
+  '  Jika membuat rumah baru dari prompt atau denah, Anda SANGAT DISARANKAN mengembalikan JSON blueprint grid berikut (engine 3D-PR4Y akan menghitung koordinat X/Y/Z presisi milimeter, kolom sudut otomatis, jendela hanya di dinding luar, plafon LED & atap rapat):',
+  '  { "mode": "blueprint", "projectName": "string", "widthM": 8, "lengthM": 10, "wallHeightM": 3.2, "floorCount": 1, "roofStyle": "hip", "hasTerrace": true, "rows": [[{ "name": "Kamar Tidur Utama", "kind": "bedroom", "ratio": 0.42 }, { "name": "KM/WC", "kind": "bathroom", "ratio": 0.2 }, { "name": "Dapur", "kind": "kitchen", "ratio": 0.38 }], [{ "name": "Kamar Tidur 2", "kind": "bedroom", "ratio": 0.42 }, { "name": "Ruang Tamu & Keluarga", "kind": "living", "ratio": 0.58 }]], "civilNotes": ["..."] }',
+  '  (rows diurutkan dari BELAKANG -Z ke DEPAN +Z; kind valid: living, bedroom, bathroom, kitchen, workspace, prayer, terrace).',
   'Pastikan semua angka koordinat finite (bukan NaN), semua dimensions > 0, semua id unik, dan levelId merujuk ke level yang tersedia.',
 ].join('\n');
 
@@ -107,6 +166,40 @@ function extractJsonObject(rawText) {
     throw new Error('Respons AI tidak mengandung JSON bangunan yang valid.');
   }
   return JSON.parse(repaired);
+}
+
+/**
+ * Supports BOTH full BIM JSON and incremental patch JSON (`{ mode: 'patch', add, update, remove }`)
+ * so AI can continue, fix, or fill missing objects/properties without resetting the active project!
+ */
+export function resolveAiOutputProject(rawParsed, previousProject = null, specs = {}) {
+  if (!rawParsed || typeof rawParsed !== 'object') {
+    throw new Error('Respons AI tidak berupa objek JSON valid.');
+  }
+
+  // 1. Smart Blueprint Grid Mode -> deterministic airtight millimeter geometry!
+  if (rawParsed.mode === 'blueprint' && Array.isArray(rawParsed.rows) && rawParsed.rows.length > 0) {
+    return buildDeterministicFloorplanFromBlueprint(rawParsed, specs);
+  }
+
+  const looksLikePatch =
+    rawParsed.mode === 'patch' ||
+    (!Array.isArray(rawParsed.elements) &&
+      (Array.isArray(rawParsed.add) ||
+        Array.isArray(rawParsed.update) ||
+        Array.isArray(rawParsed.remove)));
+
+  if (looksLikePatch && previousProject && Array.isArray(previousProject.elements)) {
+    const merged = applyAiPatchToProject(previousProject, rawParsed);
+    return enforceSmartAiConstraints(validateAndSnapAiProject(merged), {
+      widthM: Number(specs.scaleWidthM) || 0,
+      lengthM: Number(specs.landLengthM) || 0,
+    });
+  }
+  return enforceSmartAiConstraints(validateAndSnapAiProject(rawParsed), {
+    widthM: Number(specs.scaleWidthM) || 0,
+    lengthM: Number(specs.landLengthM) || 0,
+  });
 }
 
 function snapAngleToRightAngles(rad) {
@@ -159,7 +252,8 @@ function autoSeatAndClearAiElements(elements, levels) {
 
     // 1. Exact vertical grounding per element type
     if (el.type === 'floor' || el.type === 'pool') {
-      el.position[1] = Number((baseElev - h / 2).toFixed(3));
+      const elevOff = el.type === 'floor' ? Number(el.elevationOffset) || 0 : 0;
+      el.position[1] = Number((baseElev - h / 2 + elevOff).toFixed(3));
     } else if (el.type === 'room') {
       el.position[1] = Number((baseElev + 0.025).toFixed(3));
     } else if (el.type === 'foundation') {
@@ -508,7 +602,37 @@ export function validateAndSnapAiProject(rawData) {
   const VALID_TYPES = new Set([
     'wall', 'door', 'window', 'floor', 'ceiling', 'roof', 'sengRoof',
     'stair', 'column', 'beam', 'foundation', 'family', 'room', 'pool',
+    'electricity', 'pvcPipe', 'pipe', 'duct', 'moulding', 'glassWall',
+    'glbmodel', 'glb',
   ]);
+  const TYPE_ALIASES = {
+    lamp: 'electricity',
+    light: 'electricity',
+    lighting: 'electricity',
+    switch: 'electricity',
+    socket: 'electricity',
+    outlet: 'electricity',
+    mcb: 'electricity',
+    pvc: 'pvcPipe',
+    plumbing: 'pipe',
+    furniture: 'family',
+    prop: 'family',
+    cabinet: 'family',
+    sofa: 'family',
+    bed: 'family',
+    table: 'family',
+    chair: 'family',
+    slab: 'floor',
+    terrace: 'floor',
+    ground: 'floor',
+    glass_wall: 'glassWall',
+    glasswall: 'glassWall',
+    trim: 'moulding',
+    cornice: 'moulding',
+    fence: 'wall',
+    parapet: 'wall',
+    railing: 'wall',
+  };
 
   if (!rawData || typeof rawData !== 'object' || !Array.isArray(rawData.levels) || !rawData.levels.length || !Array.isArray(rawData.elements) || !rawData.elements.length) {
     throw new Error('Proyek AI kosong atau tidak valid: level dan elemen wajib tersedia.');
@@ -526,9 +650,36 @@ export function validateAndSnapAiProject(rawData) {
   const elementIds = new Set();
   let seq = 1;
 
-  const allowedFields = ['id', 'type', 'name', 'levelId', 'position', 'dimensions', 'rotation', 'material', 'hostId', 'offsetAlongWall', 'sillHeight', 'swingDirection', 'roofStyle', 'roofCoveringType', 'tileStyle', 'sengStyle', 'pitchDeg', 'overhang', 'wingWidthRatio', 'wingDepthRatio'];
+  const allowedFields = [
+    'id', 'type', 'name', 'levelId', 'position', 'dimensions', 'rotation',
+    'material', 'customColor', 'finishMode', 'hasPlaster', 'hasPaint',
+    'paintColor', 'paintGloss', 'familyId', 'doorStyle', 'windowStyle',
+    'stairStyle', 'ceilingStyle', 'tier', 'pricePerUnit', 'visible',
+    'hostId', 'offsetAlongWall', 'sillHeight', 'swingDirection',
+    'roofStyle', 'roofCoveringType', 'tileStyle', 'sengStyle',
+    'pitchDeg', 'overhang', 'wingWidthRatio', 'wingDepthRatio',
+    'customGlbId', 'customGlbName', 'customGlbUrl', 'glbColorOverride',
+    'joinedGroupId', 'note',
+    'elevationOffset', 'slopeXDeg', 'slopeZDeg',
+    'gridStepX', 'gridStepZ', 'showCustomGrid', 'elevationZones', 'floorLabels', 'activeFloorLabelId', 'autoSyncWalls', 'locked',
+    'floorTileType', 'floorTileShape', 'floorTileScale', 'floorGroutColor', 'floorRoughness',
+    'hasDownlights', 'roomKind', 'category', 'fixtureKind', 'ridgeAxis', 'roofTrussType',
+    'parentFloorId', 'slabThickness', 'showAsRealSlab', 'roomFunction',
+    'mepItemId', 'mountPlane', 'hostCeilingId', 'hostWallId', 'watts', 'cableType',
+    'mcbId', 'switchId', 'switchGangs', 'linkedLampIds', 'autoCreated',
+    'pipeFitting', 'parentPipeId', 'glbUrl', 'thumbUrl', 'source', 'scope', 'subcategory',
+  ];
   for (const el of rawData.elements) {
-    if (!el || !VALID_TYPES.has(el.type)) throw new Error('Proyek AI mengandung tipe elemen tidak valid.');
+    if (!el || typeof el !== 'object') throw new Error('Proyek AI mengandung tipe elemen tidak valid.');
+    if (!VALID_TYPES.has(el.type)) {
+      const alias = TYPE_ALIASES[String(el.type || '').trim().toLowerCase()];
+      if (alias) {
+        el.type = alias;
+      } else {
+        // Skip unknown decorative element types from AI instead of aborting the whole project!
+        continue;
+      }
+    }
     if (['pitchDeg', 'overhang'].some((key) => el[key] != null && (typeof el[key] !== 'number' || !Number.isFinite(el[key])))) throw new Error('Parameter atap AI tidak valid.');
     if (['roofStyle', 'roofCoveringType', 'tileStyle', 'sengStyle'].some((key) => el[key] != null && typeof el[key] !== 'string')) throw new Error('Jenis atap AI tidak valid.');
     if (typeof el.id !== 'string' || !el.id.trim() || elementIds.has(el.id)) throw new Error('Elemen AI memiliki ID kosong atau duplikat.');
@@ -762,6 +913,50 @@ export function validateAndSnapAiProject(rawData) {
   }
   const topWalls = elements.filter((e) => e.type === 'wall' && e.levelId === topWallLevelId);
 
+  // HARD GUARANTEE: jika AI tidak menyertakan elemen roof sama sekali, buat atap utama otomatis tepat di atas dinding teratas!
+  let autoRoofAdded = false;
+  if (roofs.length === 0 && topWalls.length >= 3) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxWallTopY = -Infinity;
+    for (const w of topWalls) {
+      const wh = getWorldFootprintHalfXZ(w);
+      minX = Math.min(minX, w.position[0] - wh.hx);
+      maxX = Math.max(maxX, w.position[0] + wh.hx);
+      minZ = Math.min(minZ, w.position[2] - wh.hz);
+      maxZ = Math.max(maxZ, w.position[2] + wh.hz);
+      maxWallTopY = Math.max(maxWallTopY, w.position[1] + w.dimensions[1] / 2);
+    }
+    const ov = 0.6;
+    const totalW = Number((maxX - minX + ov * 2).toFixed(2));
+    const totalD = Number((maxZ - minZ + ov * 2).toFixed(2));
+    const roofH = Math.max(1.6, Math.min(3.2, Number((Math.min(totalW, totalD) * 0.24).toFixed(2))));
+    const topWallElev = sortedLevels.find((l) => l.id === topWallLevelId)?.elevation ?? 0;
+    let roofLevelObj = sortedLevels.find((l) => (Number(l.elevation) || 0) >= topWallElev + 2.4 && l.id !== topWallLevelId);
+    if (!roofLevelObj) {
+      const newRoofLvlId = levels.some((l) => l.id === 'LR') ? 'L_ROOF' : 'LR';
+      roofLevelObj = { id: newRoofLvlId, name: 'Level Atap', elevation: Number(maxWallTopY.toFixed(2)) };
+      levels.push(roofLevelObj);
+    }
+    const autoRoof = {
+      id: 'ai-auto-roof',
+      type: 'roof',
+      name: 'Atap Utama (Auto-Fit)',
+      levelId: roofLevelObj.id,
+      position: [Number(((minX + maxX) / 2).toFixed(3)), Number((maxWallTopY + roofH / 2 + 0.005).toFixed(3)), Number(((minZ + maxZ) / 2).toFixed(3))],
+      dimensions: [totalW, roofH, totalD],
+      rotation: [0, 0, 0],
+      material: 'roofTile',
+      roofStyle: 'hip',
+      roofCoveringType: 'tile',
+      tileStyle: 'genteng_morando',
+      pitchDeg: 26,
+      overhang: ov,
+      hostId: null,
+    };
+    elements.push(autoRoof);
+    roofs.push(autoRoof);
+    autoRoofAdded = true;
+  }
+
   if (roofs.length === 1 && topWalls.length >= 3) {
     const r = roofs[0];
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxWallTopY = -Infinity;
@@ -888,6 +1083,33 @@ export function validateAndSnapAiProject(rawData) {
 
   // Aturan tata ruang praktis arsitektur Indonesia (bovenlight KM, arah bukaan pintu, kasur rapat dinding)
   const layoutNotes = enforceArchitecturalLayoutRules(elements, levels);
+  if (autoRoofAdded) {
+    layoutNotes.unshift('Atap utama otomatis ditambahkan & disejajarkan penuh di atas dinding teratas karena respons AI belum menyertakan elemen roof.');
+  }
+
+  // Filter kolom yatim (kolom berdiri sendiri di tengah ruang tanpa menempel dinding/balok)
+  const activeWallsForCols = elements.filter((e) => e.type === 'wall');
+  if (activeWallsForCols.length >= 3) {
+    let removedOrphanCols = 0;
+    for (let i = elements.length - 1; i >= 0; i--) {
+      const el = elements[i];
+      if (el.type !== 'column' || el.userLocked) continue;
+      const cx = el.position[0];
+      const cz = el.position[2];
+      const nearAnyWall = activeWallsForCols.some((w) => {
+        const { hx, hz } = getWorldFootprintHalfXZ(w);
+        return cx >= w.position[0] - hx - 0.55 && cx <= w.position[0] + hx + 0.55 &&
+               cz >= w.position[2] - hz - 0.55 && cz <= w.position[2] + hz + 0.55;
+      });
+      if (!nearAnyWall) {
+        elements.splice(i, 1);
+        removedOrphanCols++;
+      }
+    }
+    if (removedOrphanCols > 0) {
+      layoutNotes.unshift(`${removedOrphanCols} kolom yatim di tengah ruangan dibersihkan otomatis (hanya kolom di sudut/pertemuan dinding yang dipertahankan).`);
+    }
+  }
 
   // Sinkronkan ulang posisi pintu/jendela ke dinding host setelah grounding & layout rules
   for (const op of elements) {
@@ -1114,12 +1336,32 @@ function resolveProxyRequestTarget(rawUrl, proxyFormat = 'auto') {
 }
 
 function formatUpstreamError(status, rawText) {
+  const raw = String(rawText || '');
+  const looksLikeHtml = /<!doctype\s+html|<html\b|<head\b|<body\b/i.test(raw);
+  if (looksLikeHtml) {
+    if (status === 502 || status === 503 || status === 504 || status === 520 || status === 522 || status === 524) {
+      return (
+        'Server Proxy AI / upstream sedang gangguan sementara (HTTP ' +
+        status +
+        ' Bad Gateway dari Cloudflare/Proxy). Silakan tunggu sebentar lalu coba lagi, ganti ke provider/model lain (mis. Gemini / Claude / OpenAI / Hosted AI), atau gunakan mode Offline / Plan → 3D.'
+      );
+    }
+    const titleMatch = raw.match(/<title[^>]*>([^<]{3,120})<\/title>/i);
+    const titleTxt = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+    return (
+      'Server Proxy AI mengembalikan halaman HTML error (HTTP ' +
+      status +
+      ')' +
+      (titleTxt ? ': ' + titleTxt : '') +
+      '. Pastikan Base URL endpoint berujung /v1 atau /chat/completions dan server AI aktif.'
+    );
+  }
   let detail = '';
   try {
-    const j = JSON.parse(rawText);
+    const j = JSON.parse(raw);
     detail = j?.error?.message || j?.error || j?.message || '';
   } catch {
-    detail = String(rawText || '').slice(0, 220);
+    detail = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
   }
   const cleanDetail = typeof detail === 'string' ? detail.trim() : JSON.stringify(detail).slice(0, 220);
   return 'Proxy AI error (HTTP ' + status + ')' + (cleanDetail ? ': ' + cleanDetail : '.');
@@ -1134,12 +1376,227 @@ function formatUpstreamError(status, rawText) {
  * - "hapus kolam / kanopi / ..."
  * - "tambah lampu" / "naikkan tinggi dinding 3.5m"
  */
-export function applyOfflineRevisionPrompt(baseProject, promptText = '') {
+export function applyOfflineRevisionPrompt(baseProject, promptText = '', selectedId = null) {
   const p = String(promptText || '').toLowerCase();
   if (!baseProject || !Array.isArray(baseProject.elements)) return null;
   const cloned = JSON.parse(JSON.stringify(baseProject));
   const notes = [];
   let changed = false;
+
+  // 0. Target currently selected element directly if user asks to edit its color/material/size
+  const selectedEl = selectedId ? cloned.elements.find((e) => e.id === selectedId) : null;
+  if (
+    selectedEl &&
+    (/(elemen|objek|yang\s*dipilih|selected|ini\b)/.test(p) ||
+      (selectedEl.type === 'floor' && /(pelat|lantai|tanah|miring|kemiringan|slope|elevasi|naik|turun)/.test(p)))
+  ) {
+    const colorMapSel = [
+      { re: /putih|white/, hex: '#f8fafc', label: 'Putih' },
+      { re: /krem|cream|ivory|gading/, hex: '#f3ead8', label: 'Krem' },
+      { re: /abu|grey|gray|beton/, hex: '#94a3b8', label: 'Abu-Abu' },
+      { re: /hitam|black|gelap/, hex: '#1e293b', label: 'Hitam' },
+      { re: /coklat|wood|kayu/, hex: '#8b5a2b', label: 'Coklat Kayu' },
+      { re: /biru|blue/, hex: '#38bdf8', label: 'Biru' },
+      { re: /ungu|purple/, hex: '#a855f7', label: 'Ungu' },
+    ];
+    const mc = colorMapSel.find((c) => c.re.test(p));
+    if (mc) {
+      selectedEl.customColor = mc.hex;
+      if (selectedEl.type === 'wall') {
+        selectedEl.finishMode = 'paint';
+        selectedEl.hasPaint = true;
+      }
+      notes.push(`Warna "${selectedEl.name || selectedEl.type}" diubah ke ${mc.label}.`);
+      changed = true;
+    }
+    const selH = p.match(/tinggi\s+([0-9]+(?:[.,][0-9]+)?)/);
+    if (selH) {
+      const nh = Math.max(0.2, Math.min(12, parseFloat(selH[1].replace(',', '.'))));
+      selectedEl.dimensions = [selectedEl.dimensions[0], nh, selectedEl.dimensions[2]];
+      notes.push(`Tinggi "${selectedEl.name || selectedEl.type}" diubah menjadi ${nh}m.`);
+      changed = true;
+    }
+    const selW = p.match(/(?:lebar|panjang)\s+([0-9]+(?:[.,][0-9]+)?)/);
+    if (selW) {
+      const nw = Math.max(0.2, Math.min(30, parseFloat(selW[1].replace(',', '.'))));
+      selectedEl.dimensions = [nw, selectedEl.dimensions[1], selectedEl.dimensions[2]];
+      notes.push(`Lebar/panjang "${selectedEl.name || selectedEl.type}" diubah menjadi ${nw}m.`);
+      changed = true;
+    }
+    if (selectedEl.type === 'floor') {
+      const slopeMatch = p.match(/(?:miring(?:kan)?|kemiringan|slope)\s*(?:pelat|lantai|tanah)?\s*(?:sumbu\s*)?(x|z)?\s*(-?[0-9]+(?:[.,][0-9]+)?)\s*(?:derajat|deg|°)?/);
+      if (slopeMatch) {
+        const axis = slopeMatch[1] === 'z' ? 'z' : 'x';
+        const deg = Math.max(-30, Math.min(30, parseFloat(slopeMatch[2].replace(',', '.'))));
+        const nextX = axis === 'x' ? deg : Number(selectedEl.slopeXDeg) || 0;
+        const nextZ = axis === 'z' ? deg : Number(selectedEl.slopeZDeg) || 0;
+        selectedEl.slopeXDeg = nextX;
+        selectedEl.slopeZDeg = nextZ;
+        selectedEl.rotation = [
+          Number(((-nextZ * Math.PI) / 180).toFixed(4)),
+          Number(selectedEl.rotation?.[1]) || 0,
+          Number(((nextX * Math.PI) / 180).toFixed(4)),
+        ];
+        notes.push(`Kemiringan pelat "${selectedEl.name || 'Lantai'}" sumbu ${axis.toUpperCase()} diatur ke ${deg}°.`);
+        changed = true;
+      }
+      const elevMatch = p.match(/(?:naik(?:kan)?|turun(?:kan)?|elevasi|level)\s*(?:pelat|lantai|tanah)?\s*(?:elevasi|level|ke|sebesar)?\s*(-?[0-9]+(?:[.,][0-9]+)?)\s*m?/);
+      if (elevMatch) {
+        const rawVal = parseFloat(elevMatch[1].replace(',', '.'));
+        const offset = Math.max(-5, Math.min(10, /turun/.test(p) ? -Math.abs(rawVal) : rawVal));
+        const lvl = (cloned.levels || []).find((l) => l.id === selectedEl.levelId);
+        const baseY = Number(lvl?.elevation) || 0;
+        selectedEl.elevationOffset = offset;
+        selectedEl.position = [
+          selectedEl.position[0],
+          Number((baseY - selectedEl.dimensions[1] / 2 + offset).toFixed(3)),
+          selectedEl.position[2],
+        ];
+        notes.push(`Elevasi pelat "${selectedEl.name || 'Lantai'}" diatur ke ${offset >= 0 ? '+' : ''}${offset.toFixed(2)}m.`);
+        changed = true;
+      }
+    }
+  }
+
+  // 0b. Auto-fix & fill missing properties/objects ("betulkan / perbaiki / lengkapi / rapikan / fix")
+  if (/(betul|perbaik|lengkap|rapik|isi\s*propert|fix|fill|repair)/.test(p)) {
+    const walls = cloned.elements.filter((e) => e.type === 'wall');
+    let fixedHosts = 0;
+    let fixedProps = 0;
+    const defaultLevelId = cloned.levels?.[0]?.id || 'L1';
+
+    cloned.elements.forEach((el) => {
+      if (!el.levelId) { el.levelId = defaultLevelId; fixedProps++; }
+      if (!Array.isArray(el.rotation) || el.rotation.length < 3) { el.rotation = [0, 0, 0]; fixedProps++; }
+      if (!el.material) {
+        if (el.type === 'wall') el.material = 'aci_plaster';
+        else if (el.type === 'window') el.material = 'glass';
+        else if (el.type === 'door') el.material = 'wood';
+        else if (el.type === 'floor' || el.type === 'column' || el.type === 'beam' || el.type === 'foundation') el.material = 'concrete';
+        else if (el.type === 'roof') el.material = 'roofTile';
+        else el.material = 'concrete';
+        fixedProps++;
+      }
+      if ((el.type === 'door' || el.type === 'window') && (!el.hostId || !walls.some((w) => w.id === el.hostId))) {
+        const candidates = walls.filter((w) => w.levelId === el.levelId);
+        if (candidates.length > 0) {
+          let best = candidates[0];
+          let bestD = Infinity;
+          for (const w of candidates) {
+            const d = Math.hypot((el.position[0] || 0) - (w.position[0] || 0), (el.position[2] || 0) - (w.position[2] || 0));
+            if (d < bestD) { bestD = d; best = w; }
+          }
+          el.hostId = best.id;
+          el.rotation = [...(best.rotation || [0, 0, 0])];
+          fixedHosts++;
+        }
+      }
+      if (el.type === 'door' && !el.swingDirection) {
+        el.swingDirection = /kamar|mandi|toilet|wc|dalam/i.test(el.name || '') ? 'inward' : 'outward';
+        fixedProps++;
+      }
+      if (el.type === 'window' && (el.sillHeight === undefined || el.sillHeight === null)) {
+        el.sillHeight = /kamar\s*mandi|toilet|wc|boven/i.test(el.name || '') ? 1.4 : 0.9;
+        fixedProps++;
+      }
+    });
+
+    // Fill missing floor slab if walls exist
+    if (walls.length > 0 && !cloned.elements.some((e) => e.type === 'floor')) {
+      const xs = walls.map((w) => w.position[0]);
+      const zs = walls.map((w) => w.position[2]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const wSpan = Math.max(4, Math.max(...xs) - Math.min(...xs) + 1.2);
+      const dSpan = Math.max(4, Math.max(...zs) - Math.min(...zs) + 1.2);
+      cloned.elements.push({
+        id: 'fl-auto-' + Date.now().toString(36),
+        type: 'floor',
+        name: 'Pelat Lantai Otomatis',
+        levelId: defaultLevelId,
+        position: [Number(cx.toFixed(2)), -0.1, Number(cz.toFixed(2))],
+        dimensions: [Number(wSpan.toFixed(2)), 0.2, Number(dSpan.toFixed(2))],
+        rotation: [0, 0, 0],
+        material: 'concrete',
+      });
+      notes.push('Menambahkan pelat lantai otomatis yang belum ada.');
+      changed = true;
+    }
+
+    // Fill missing roof if walls exist
+    if (walls.length > 0 && !cloned.elements.some((e) => e.type === 'roof' || e.type === 'sengRoof')) {
+      const xs = walls.map((w) => w.position[0]);
+      const zs = walls.map((w) => w.position[2]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const wSpan = Math.max(5, Math.max(...xs) - Math.min(...xs) + 1.6);
+      const dSpan = Math.max(5, Math.max(...zs) - Math.min(...zs) + 1.6);
+      const topLvl = cloned.levels?.[cloned.levels.length - 1] || { id: defaultLevelId, elevation: 3.2 };
+      cloned.elements.push({
+        id: 'rf-auto-' + Date.now().toString(36),
+        type: 'roof',
+        name: 'Atap Otomatis',
+        levelId: topLvl.id,
+        position: [Number(cx.toFixed(2)), Number((topLvl.elevation + 1.0).toFixed(2)), Number(cz.toFixed(2))],
+        dimensions: [Number(wSpan.toFixed(2)), 2.0, Number(dSpan.toFixed(2))],
+        rotation: [0, 0, 0],
+        material: 'roofTile',
+        roofStyle: 'hip',
+        roofCoveringType: 'tile',
+        pitchDeg: 26,
+        overhang: 0.6,
+      });
+      notes.push('Menambahkan atap limas otomatis yang belum ada.');
+      changed = true;
+    }
+
+    if (fixedHosts > 0 || fixedProps > 0) {
+      notes.push(`Memperbaiki ${fixedHosts} relasi host pintu/jendela dan melengkapi ${fixedProps} properti elemen kosong.`);
+      changed = true;
+    }
+  }
+
+  // 0c. Add construction elements ("tambah tiang beton / pipa besi / scaffolding / tiang pancang")
+  if (/tambah|add/.test(p)) {
+    const levelId = cloned.levels?.[0]?.id || 'L1';
+    const walls = cloned.elements.filter((e) => e.type === 'wall' && e.levelId === levelId);
+    const maxX = walls.length > 0 ? Math.max(...walls.map((w) => w.position[0])) + 1.2 : 3.2;
+    const minX = walls.length > 0 ? Math.min(...walls.map((w) => w.position[0])) - 1.2 : -3.2;
+    const baseZ = walls.length > 0 ? Math.max(...walls.map((w) => w.position[2])) + 0.8 : 2.5;
+    const stamp = Date.now().toString(36);
+
+    if (/tiang\s*beton|concrete\s*pole/.test(p)) {
+      cloned.elements.push(
+        { id: `cp-l-${stamp}`, type: 'family', familyId: 'fam-const-concrete-pole', name: 'Tiang Beton Bulat (Kiri)', levelId, position: [Number(minX.toFixed(2)), 2.0, Number(baseZ.toFixed(2))], dimensions: [0.42, 4.0, 0.42], rotation: [0, 0, 0], material: 'concrete' },
+        { id: `cp-r-${stamp}`, type: 'family', familyId: 'fam-const-concrete-pole', name: 'Tiang Beton Bulat (Kanan)', levelId, position: [Number(maxX.toFixed(2)), 2.0, Number(baseZ.toFixed(2))], dimensions: [0.42, 4.0, 0.42], rotation: [0, 0, 0], material: 'concrete' }
+      );
+      notes.push('Menambahkan 2 Tiang Beton Bulat (Concrete Pole) di sisi depan.');
+      changed = true;
+    }
+    if (/pipa\s*besi|steel\s*pipe|penyangga/.test(p)) {
+      cloned.elements.push(
+        { id: `sp-l-${stamp}`, type: 'family', familyId: 'fam-const-steel-pipe', name: 'Pipa Besi Penyangga (Kiri)', levelId, position: [Number((minX + 1.2).toFixed(2)), 1.8, Number(baseZ.toFixed(2))], dimensions: [0.34, 3.6, 0.34], rotation: [0, 0, 0], material: 'steel' },
+        { id: `sp-r-${stamp}`, type: 'family', familyId: 'fam-const-steel-pipe', name: 'Pipa Besi Penyangga (Kanan)', levelId, position: [Number((maxX - 1.2).toFixed(2)), 1.8, Number(baseZ.toFixed(2))], dimensions: [0.34, 3.6, 0.34], rotation: [0, 0, 0], material: 'steel' }
+      );
+      notes.push('Menambahkan 2 Pipa Besi Penyangga (Steel Support Pipe).');
+      changed = true;
+    }
+    if (/scaffolding|steger/.test(p)) {
+      cloned.elements.push({
+        id: `sc-${stamp}`, type: 'family', familyId: 'fam-const-scaffolding', name: 'Scaffolding / Steger Penyangga', levelId, position: [Number(((minX + maxX) / 2).toFixed(2)), 1.1, Number((baseZ + 1.2).toFixed(2))], dimensions: [1.8, 2.2, 1.2], rotation: [0, 0, 0], material: 'steel',
+      });
+      notes.push('Menambahkan unit Scaffolding / Steger Penyangga Baja.');
+      changed = true;
+    }
+    if (/pancang|pile/.test(p)) {
+      cloned.elements.push(
+        { id: `up-1-${stamp}`, type: 'family', familyId: 'fam-const-pile-underground', name: 'Tiang Pancang Beton 1', levelId, position: [Number((minX + 1.0).toFixed(2)), -2.1, Number((baseZ - 1.0).toFixed(2))], dimensions: [0.9, 4.2, 0.9], rotation: [0, 0, 0], material: 'concrete' },
+        { id: `up-2-${stamp}`, type: 'family', familyId: 'fam-const-pile-underground', name: 'Tiang Pancang Beton 2', levelId, position: [Number((maxX - 1.0).toFixed(2)), -2.1, Number((baseZ - 1.0).toFixed(2))], dimensions: [0.9, 4.2, 0.9], rotation: [0, 0, 0], material: 'concrete' }
+      );
+      notes.push('Menambahkan 2 Tiang Pancang Beton bawah tanah (cek di tombol Underground).');
+      changed = true;
+    }
+  }
 
   // 1. Wall finish / paint color revisions (ONLY on wall elements!)
   if (/(dinding|tembok|wall)/.test(p)) {
@@ -1267,17 +1724,41 @@ export async function generateProjectViaAi({
   roofStyle = 'auto',
   chatHistory = [],
   previousProject = null,
-  isProMode = false,
+  selectedElement = null,
+  continueMode = false,
+  siteConfig = null,
+  budgetTargetIdr = 0,
 }) {
   const cfg = config || loadAiConfig();
-  if (isProMode && cfg.provider !== 'nvidia_nim') {
-    throw new Error(
-      'Mode Pro (Enterprise) hanya mengizinkan provider NVIDIA NIM (build.nvidia.com). Provider lain hanya tersedia di luar Mode Pro dengan batas 1 render video/hari.'
-    );
-  }
-  const widthM = Number(scaleWidthM) || 8;
-  const lengthM = Number(landLengthM) || null;
+  const widthM = Number(siteConfig?.widthM) || Number(scaleWidthM) || 8;
+  const lengthM = Number(siteConfig?.depthM) || Number(landLengthM) || null;
+  const calibration = getModelCalibrationHints(cfg.provider, cfg.model);
+  const tropical = computeTropicalOrientationAdvice(
+    Number(siteConfig?.northAngle) || 0,
+    siteConfig?.roadSide || 'south'
+  );
+  const roadNames = {
+    south: 'Depan (+Z / bawah denah)',
+    north: 'Belakang (-Z / atas denah)',
+    west: 'Kiri (-X)',
+    east: 'Kanan (+X)',
+    south_east: 'Hook Depan (+Z) & Kanan (+X)',
+    south_west: 'Hook Depan (+Z) & Kiri (-X)',
+    none: 'Tidak ada jalan langsung',
+  };
+  const siteConstraintLine =
+    siteConfig && Number(siteConfig.widthM) > 0 && Number(siteConfig.depthM) > 0
+      ? `BATAS TANAH & JALAN PROYEK (WAJIB DIPATUHI & JANGAN DIPINDAH): bentuk=${siteConfig.shape || 'rect'}, ukuran=${Number(siteConfig.widthM)}m × ${Number(siteConfig.depthM)}m (luas ${Number(siteConfig.areaM2 || siteConfig.widthM * siteConfig.depthM).toFixed(1)} m², X: ${(-Number(siteConfig.widthM) / 2).toFixed(1)}..+${(Number(siteConfig.widthM) / 2).toFixed(1)}m, Z: ${(-Number(siteConfig.depthM) / 2).toFixed(1)}..+${(Number(siteConfig.depthM) / 2).toFixed(1)}m), letak jalan=${roadNames[siteConfig.roadSide] || 'Depan (+Z)'} (lebar ${Number(siteConfig.roadWidthM) || 5}m). Semua dinding, ruang, teras, dan carport WAJIB berada di dalam batas tanah ini dan fasad/pintu utama WAJIB menghadap ke arah jalan!${
+          Array.isArray(siteConfig.points) && siteConfig.points.length >= 3 && siteConfig.shape !== 'rect'
+            ? ` Titik poligon tanah: ${JSON.stringify(siteConfig.points)}.`
+            : ''
+        }`
+      : '';
   const specLines = [
+    siteConstraintLine,
+    tropical.note,
+    budgetTargetIdr > 0 ? `TARGET BUDGET KONSTRUKSI KLIEN: Rp ${Math.round(Number(budgetTargetIdr) / 1_000_000)} juta (sesuaikan luas & material agar realistis).` : '',
+    calibration.promptAddendum,
     'Acuan lebar tanah (sumbu X): ' + widthM + ' meter.',
     lengthM ? 'Acuan panjang tanah (sumbu Z): ' + lengthM + ' meter.' : '',
     floorCount ? 'Target jumlah lantai: ' + floorCount + ' lantai.' : '',
@@ -1294,15 +1775,175 @@ export async function generateProjectViaAi({
         .join('\n')
     : '';
 
+  const selectedNote = selectedElement
+    ? '\nElemen yang SEDANG DIPILIH user di kanvas 3D (fokuskan edit/perbaikan properti ke sini bila relevan): ' +
+      JSON.stringify(selectedElement).slice(0, 1200)
+    : '';
+
   const previousJsonNote = previousProject
-    ? '\nModel JSON proyek saat ini (jadikan acuan jika prompt adalah revisi):\n' + JSON.stringify(previousProject).slice(0, 24000)
+    ? (continueMode
+        ? '\nMODE LANJUTKAN / PATCH AKTIF — JANGAN MULAI ULANG DARI NOL!\n' +
+          'Anda BOLEH mengembalikan JSON patch ringkas untuk memperbaiki, melengkapi properti/elemen yang kosong, atau menambah objek baru tanpa menghapus elemen lain yang sudah bagus:\n' +
+          '{ "mode": "patch", "add": [ ...elemenBaru ], "update": [ { "id": "id-elemen-eksisting", ...propertiYangDiperbaikiAtauDiisi } ], "remove": [ "id-opsional" ], "civilNotes": ["..."] }\n' +
+          'Atau kembalikan JSON proyek penuh jika perubahan menyangkut tata letak menyeluruh.\n'
+        : '\n') +
+      'Model JSON proyek saat ini (pertahankan elemen yang sudah benar):\n' +
+      JSON.stringify(previousProject).slice(0, 28000)
+    : '';
+
+  // 2-STEP VISION WORKFLOW: Jika user mengunggah gambar denah, minta AI MEMBACA DENAH terlebih dahulu
+  // (nama ruangan, ukuran, dinding luar/sekat, pintu & ayunan, jendela, teras, kamar mandi, atap, kolom sudut saja)
+  // lalu hasil pembacaan tersebut diteruskan ke tahap perakitan 3D-PR4Y lengkap!
+  let denahReadingSummary = '';
+  if (images.length > 0 && typeof cfg === 'object' && cfg.provider !== 'proxy') {
+    const VISION_READ_PROMPT =
+      'Baca gambar denah arsitektur terlampir secara teliti sebagai Arsitek Senior Indonesia. ' +
+      'Jangan buat kode JSON 3D dulu — tuliskan ringkasan terstruktur singkat (maks 10 baris) berisi: ' +
+      '(1) Ukuran total bangunan & orientasi tampak depan (+Z); ' +
+      '(2) Daftar SEMUA ruangan beserta posisi relatif (kiri/tengah/kanan, depan/belakang) dan ukuran perkiraan; ' +
+      '(3) Posisi dinding luar & dinding sekat antar ruang (pastikan tertutup rapat); ' +
+      '(4) Posisi pintu (+ arah bukaan) & jendela (bovenlight untuk KM/WC); ' +
+      '(5) Teras/carport (jika ada, wajib pelat lantai sendiri); ' +
+      '(6) Kolom HANYA di sudut/persimpangan dinding (bukan di tengah ruang); ' +
+      '(7) Tipe atap yang cocok menutupi seluruh bangunan.';
+    try {
+      if (cfg.provider === 'portal_hosted') {
+        const vRes = await fetch('/api/v1/ai/chat/completions', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: cfg.model && cfg.model !== 'default' ? cfg.model : undefined,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: VISION_READ_PROMPT },
+                  ...images.map((im) => ({
+                    type: 'image_url',
+                    image_url: { url: 'data:' + (im.mimeType || 'image/png') + ';base64,' + im.base64 },
+                  })),
+                ],
+              },
+            ],
+            temperature: 0.1,
+          }),
+        });
+        if (vRes.ok) {
+          const vj = await vRes.json().catch(() => null);
+          denahReadingSummary = String(vj?.choices?.[0]?.message?.content || '').trim();
+        }
+      } else if (cfg.provider === 'gemini' && cfg.apiKey) {
+        const model = cfg.model || 'gemini-2.5-flash';
+        const gUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.apiKey);
+        const parts = [{ text: VISION_READ_PROMPT }, ...images.map((im) => ({ inline_data: { mime_type: im.mimeType || 'image/png', data: im.base64 } }))];
+        const vRes = await fetch(gUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.1 } }),
+        });
+        if (vRes.ok) {
+          const vj = await vRes.json().catch(() => null);
+          denahReadingSummary = String(vj?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+        }
+      } else if (cfg.provider === 'claude' && cfg.apiKey) {
+        const content = [
+          ...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mimeType || 'image/png', data: im.base64 } })),
+          { type: 'text', text: VISION_READ_PROMPT },
+        ];
+        const vRes = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': cfg.apiKey,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+          body: JSON.stringify({ model: cfg.model || 'claude-3-7-sonnet-latest', max_tokens: 1024, messages: [{ role: 'user', content }] }),
+        });
+        if (vRes.ok) {
+          const vj = await vRes.json().catch(() => null);
+          denahReadingSummary = String(vj?.content?.[0]?.text || '').trim();
+        }
+      } else if (cfg.provider === 'openai' && cfg.apiKey) {
+        const content = [
+          { type: 'text', text: VISION_READ_PROMPT },
+          ...images.map((im) => ({ type: 'image_url', image_url: { url: 'data:' + (im.mimeType || 'image/png') + ';base64,' + im.base64 } })),
+        ];
+        const vRes = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+          body: JSON.stringify({ model: cfg.model || 'gpt-4o-mini', messages: [{ role: 'user', content }], temperature: 0.1 }),
+        });
+        if (vRes.ok) {
+          const vj = await vRes.json().catch(() => null);
+          denahReadingSummary = String(vj?.choices?.[0]?.message?.content || '').trim();
+        }
+      }
+    } catch {
+      // Fallback gracefully to direct single-pass Vision-to-BIM
+    }
+  }
+
+  const denahNote = denahReadingSummary
+    ? '\n\nHASIL PEMBACAAN DENAH OLEH AI (Tahap 1 — WAJIB dijadikan acuan utama koordinat, ruangan, dinding, bukaan, teras, dan atap):\n' +
+      denahReadingSummary.slice(0, 3500) + '\n'
     : '';
 
   const userMessage =
     specLines.join('\n') +
     historyLines +
+    selectedNote +
     previousJsonNote +
-    '\nPermintaan terbaru client: ' + (prompt || 'Baca spesifikasi/denah dan bangun model BIM 3D-PR4Y lengkap.');
+    denahNote +
+    '\nPermintaan terbaru client: ' + (prompt || 'Periksa, betulkan, dan lengkapi elemen/properti model BIM 3D-PR4Y yang belum lengkap (pastikan ada ATAP/roof yang duduk rapi di atas dinding!).');
+
+  if (cfg.provider === 'portal_hosted') {
+    const requestBody = {
+      model: cfg.model && cfg.model !== 'default' ? cfg.model : undefined,
+      messages: [
+        { role: 'system', content: PR4Y_AI_SYSTEM_PROMPT },
+        ...chatHistory
+          .slice(-8)
+          .map((m) => ({
+            role: m.role === 'user' ? 'user' : 'assistant',
+            content: String(m.text || ''),
+          })),
+        {
+          role: 'user',
+          content:
+            images.length > 0
+              ? [
+                  { type: 'text', text: userMessage },
+                  ...images.map((im) => ({
+                    type: 'image_url',
+                    image_url: { url: 'data:' + (im.mimeType || 'image/png') + ';base64,' + im.base64 },
+                  })),
+                ]
+              : userMessage,
+        },
+      ],
+      temperature: 0.2,
+    };
+
+    const res = await fetch('/api/v1/ai/chat/completions', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+    const rawText = await res.text();
+    if (!res.ok) {
+      throw new Error(formatUpstreamError(res.status, rawText));
+    }
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = rawText;
+    }
+    return resolveAiOutputProject(extractProxyResponsePayload(data), previousProject);
+  }
 
   if (cfg.provider === 'proxy') {
     if (!cfg.proxyUrl || !String(cfg.proxyUrl).trim()) {
@@ -1408,7 +2049,7 @@ export async function generateProjectViaAi({
     } catch {
       data = rawText;
     }
-    return validateAndSnapAiProject(extractProxyResponsePayload(data));
+    return resolveAiOutputProject(extractProxyResponsePayload(data), previousProject);
   }
 
   if (!cfg.apiKey) {
@@ -1433,7 +2074,7 @@ export async function generateProjectViaAi({
     if (!res.ok) throw new Error('Gemini API error (HTTP ' + res.status + ').');
     const json = await res.json();
     const outText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return validateAndSnapAiProject(extractJsonObject(outText));
+    return resolveAiOutputProject(extractJsonObject(outText), previousProject);
   }
 
   if (cfg.provider === 'claude') {
@@ -1464,70 +2105,7 @@ export async function generateProjectViaAi({
     if (!res.ok) throw new Error('Claude API error (HTTP ' + res.status + ').');
     const json = await res.json();
     const outText = json?.content?.[0]?.text || '';
-    return validateAndSnapAiProject(extractJsonObject(outText));
-  }
-
-  if (cfg.provider === 'nvidia_nim') {
-    const endpointUrl = 'https://integrate.api.nvidia.com/v1/chat/completions';
-    const isLocalHost =
-      typeof window !== 'undefined' &&
-      ['localhost', '127.0.0.1'].includes(window.location.hostname);
-    const shouldUseDevProxy = cfg.useDevProxy !== false && isLocalHost;
-    const model = String(cfg.model || 'meta/llama-3.2-11b-vision-instruct').trim();
-    const isVisionModel = /vision|vl|pixtral|llava|neva|gemma-3|phi-3\.5-vision|maverick/i.test(model);
-
-    const content =
-      images.length > 0 && isVisionModel
-        ? [
-            { type: 'text', text: userMessage },
-            ...images.map((im) => ({
-              type: 'image_url',
-              image_url: { url: 'data:' + (im.mimeType || 'image/png') + ';base64,' + im.base64 },
-            })),
-          ]
-        : userMessage;
-
-    const reqBody = {
-      model,
-      messages: [
-        { role: 'system', content: PR4Y_AI_SYSTEM_PROMPT },
-        ...chatHistory.slice(-8).map((m) => ({
-          role: m.role === 'user' ? 'user' : 'assistant',
-          content: String(m.text || ''),
-        })),
-        { role: 'user', content },
-      ],
-      temperature: 0.2,
-      max_tokens: 4096,
-    };
-
-    const headers = { Authorization: 'Bearer ' + String(cfg.apiKey).trim() };
-    let res;
-    try {
-      res = shouldUseDevProxy
-        ? await fetch('/__pr4y_ai_proxy__', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targetUrl: endpointUrl, headers, body: reqBody }),
-          })
-        : await fetch(endpointUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify(reqBody),
-          });
-    } catch (netErr) {
-      throw new Error(
-        `Gagal terhubung ke NVIDIA NIM (${netErr?.message || netErr}). ` +
-          'Jika terkena blokir CORS di browser, aktifkan "Gunakan Proxy Dev Lokal" atau jalankan lewat Custom Proxy Server.'
-      );
-    }
-    const rawText = await res.text();
-    if (!res.ok) {
-      throw new Error(`NVIDIA NIM API error (HTTP ${res.status}): ${rawText.slice(0, 260)}`);
-    }
-    const json = JSON.parse(rawText);
-    const outText = json?.choices?.[0]?.message?.content || '';
-    return validateAndSnapAiProject(extractJsonObject(outText));
+    return resolveAiOutputProject(extractJsonObject(outText), previousProject);
   }
 
   const content = [{ type: 'text', text: userMessage }];
@@ -1549,5 +2127,9 @@ export async function generateProjectViaAi({
   if (!res.ok) throw new Error('OpenAI API error (HTTP ' + res.status + ').');
   const json = await res.json();
   const outText = json?.choices?.[0]?.message?.content || '';
-  return validateAndSnapAiProject(extractJsonObject(outText));
+  const built = resolveAiOutputProject(extractJsonObject(outText), previousProject);
+  if (denahReadingSummary) {
+    built.civilNotes = ['[Hasil Baca Denah AI] ' + denahReadingSummary.replace(/\s+/g, ' ').slice(0, 420), ...(built.civilNotes || [])];
+  }
+  return built;
 }

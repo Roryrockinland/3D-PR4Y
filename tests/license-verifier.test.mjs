@@ -5,6 +5,7 @@ import {
   verifyEnterpriseLicense,
   evaluateLicenseEntitlements,
   canonicalLicensePayload,
+  getEditionEntitlements,
   getOfflineAiEntitlement,
 } from '../src/enterprise/licenseVerifier.js';
 
@@ -62,8 +63,8 @@ test('evaluateLicenseEntitlements keeps Enterprise active when 30-day Offline AI
   assert.equal(ent.offlineAiExpired, true);
 });
 
-test('getOfflineAiEntitlement blocks missing license and clock rollback', () => {
-  const noLic = getOfflineAiEntitlement(null);
+test('getOfflineAiEntitlement blocks missing license and clock rollback when lock is enforced', () => {
+  const noLic = getOfflineAiEntitlement(null, { respectLocalUnlock: false });
   assert.equal(noLic.allowed, false);
   assert.equal(noLic.needsLicense, true);
 
@@ -78,4 +79,37 @@ test('getOfflineAiEntitlement blocks missing license and clock rollback', () => 
   });
   assert.equal(tampered.allowed, false);
   assert.equal(tampered.needsRenewal, true);
+});
+
+test('getEditionEntitlements separates Pro website license from Enterprise Studio', () => {
+  const proEnt = getEditionEntitlements({
+    version: 1,
+    licenseId: 'PRO-2026-TEST01',
+    companyName: 'Pro Web Member',
+    edition: 'Pro',
+    enterpriseAccess: false,
+    enterpriseExpiresAt: '2099-01-01T00:00:00.000Z',
+    offlineAiPlan: 'subscription',
+    offlineAiExpiresAt: '2099-01-01T00:00:00.000Z',
+    signature: 'dummy',
+  });
+  assert.equal(proEnt.editionTier, 'pro');
+  assert.equal(proEnt.proActive, true);
+  assert.equal(proEnt.enterpriseActive, false);
+  assert.equal(proEnt.canUpdateModels, true);
+
+  const expiredPro = getEditionEntitlements({
+    version: 1,
+    licenseId: 'PRO-2026-EXP001',
+    companyName: 'Expired Pro',
+    edition: 'Pro',
+    enterpriseAccess: false,
+    enterpriseExpiresAt: '2026-01-01T00:00:00.000Z',
+    offlineAiPlan: 'subscription',
+    offlineAiExpiresAt: '2026-01-01T00:00:00.000Z',
+    signature: 'dummy',
+  });
+  assert.equal(expiredPro.editionTier, 'offline');
+  assert.equal(expiredPro.proActive, false);
+  assert.equal(expiredPro.enterpriseActive, false);
 });

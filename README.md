@@ -1,96 +1,77 @@
 <div align="center">
-  
+
 <img width="1344" height="756" alt="3d-pr4y-banner" src="https://github.com/user-attachments/assets/efe952e1-86b1-4a59-955f-d45430972586" />
 <img width="2688" height="1512" alt="Gemini_Generated_Image_69ef9031ca8e950c" src="https://github.com/user-attachments/assets/084e96e9-a0f6-4eaa-a3c9-f853e79a7fd9" />
 
-# 3D-PR4Y — Architectural BIM Studio
-### *Web-based 3D BIM · BoQ/RAB Estimation · DED A3 Documentation · AI Render · Cinema V-Ray*
+# 3D-PR4Y — Architectural BIM Studio (Offline Core)
+### *100% Offline-First 3D BIM · BoQ/RAB Estimation · DED A3 Documentation · AI Architect (BYOK) · Standalone Prop Studio · Cinema V-Ray*
 
-**v38.0.0** · React 18 + Three.js r169 · Vite 6 · 100% Offline PBR · Cross-Browser Optimized · Enterprise Plugin Ready
+**v38.0.0** · React 18 + Three.js r169 · Vite 6 · 100% Offline PBR · Standalone Prop Studio · Cross-Browser Optimized
 
 [![Version](https://img.shields.io/badge/version-38.0.0-brightgreen?style=flat-square)](#)
 [![React](https://img.shields.io/badge/React-18.3-61dafb?style=flat-square&logo=react)](#)
 [![Three.js](https://img.shields.io/badge/Three.js-r169-black?style=flat-square&logo=threedotjs)](#)
 [![Vite](https://img.shields.io/badge/Vite-6.0-646cff?style=flat-square&logo=vite)](#)
-[![Tests](https://img.shields.io/badge/tests-21%2F21_passing-22c55e?style=flat-square)](#-automated-tests)
+[![Tests](https://img.shields.io/badge/tests-42%2F42_passing-22c55e?style=flat-square)](#-automated-tests)
 [![PBR](https://img.shields.io/badge/PBR_Textures-100%25_Offline-0ea5e9?style=flat-square)](#)
-[![Enterprise](https://img.shields.io/badge/Enterprise_Plugin-Sold_Separately-7c3aed?style=flat-square)](#-edition-comparison-free--offline-vs-pro-mode-vs-enterprise)
+[![Offline](https://img.shields.io/badge/Mode-100%25_Local_%2F_Offline-10b981?style=flat-square)](#)
+[![Enterprise](https://img.shields.io/badge/Enterprise_Plugin-Sold_Separately-7c3aed?style=flat-square)](#-edition-comparison-free--offline-vs-enterprise-plugin)
 [![API Keys](https://img.shields.io/badge/secrets-none_included-f59e0b?style=flat-square)](#-important-notes)
 
-<br/>
-
-<a href="https://roryrockinland.id" target="_blank">
-  <img src="https://img.shields.io/badge/🚀_USE_ONLINE_AT-RORYROCKINLAND.ID-7928ca?style=for-the-badge&labelColor=0e0920" alt="Use Online at roryrockinland.id" height="44" />
-</a>
-&nbsp;&nbsp;
-<a href="https://roryrockinland.id/3d" target="_blank">
-  <img src="https://img.shields.io/badge/🧊_LAUNCH_3D--PR4Y-WEB_STUDIO-a855f7?style=for-the-badge&labelColor=0e0920" alt="Launch 3D-PR4Y Web Studio" height="44" />
-</a>
-
-> **Deploy & GitHub-Ready:** This public repository is **free and 100% free of API keys, private keys, `.env*` files, `license.json`, and the paid `public/enterprise/` plugin**. The **PR4Y Enterprise Studio** plugin is sold separately as a single-license ZIP package.
+> **GitHub-Ready & 100% Offline Core:** This repository contains the complete **local / offline 3D-PR4Y BIM Studio** + standalone **`PR4Y Prop Studio` (`public/studio/`)**. It is **100% free of API keys, private keys, `.env*` files, `license.json`, backend servers, and the paid `public/enterprise/` plugin** (sold separately).
 
 </div>
 
 ---
 
-## ✨ What's New (v38.0.0)
+## ✨ What's Included in This Offline Repository (v38.0.0)
 
-| Module | Key Improvements |
+| Module | Key Offline Features |
 |---|---|
-| **🖥️ Clean 2-Row Studio Header** | `RibbonToolbar` has been reorganized into **2 symmetrical rows (`79.2px`)** without removing any features. The `Angle` & `Video` buttons now sit right next to **`Shot HD`** inside the **`Modify / Multi-Select`** panel (`CinemaVrayBar` & `EnterpriseHud`) to keep the header clean and spacious. |
-| **⚡ Cross-Browser & Low-Spec Optimization** | Prioritizes `powerPreference: 'high-performance'` (with automatic fallback to `default`/`low-power`), adaptive `dpr` & `shadowMap` (`1024`/`1536`/`2048`), removes `backdrop-blur` over active WebGL canvases, applies lightweight `GTAOPass`/`MSAA` in `Lite`/`Balanced` presets, and removes `toDataURL` stutter every 20 seconds while editing. |
-| **🛡️ No-WebGL 3D Fallback (`Zero Crash`)** | When a browser or webview does not expose WebGL 2.0 (`FEATURE_FAILURE_EGL_NO_CONFIG`), the app automatically renders **`Software3DFallback`** (an interactive Canvas 2D 3D preview with drag & zoom!) complete with **`2D Plan`**, **`Retry WebGL`**, and GPU diagnostics. |
-| **📐 Multi-Floor 2D Floorplan Scanner (`Offline Engine`)** | Scan `.PNG`/`.JPG`/`.WEBP`/`.PDF` and vector `.DXF`/`.SVG` plans for `L1`/`L2`/`L3`, rotate/deskew (`-90°/0°/+90°` + `-15°..+15°`), detect diagonal walls, **auto-detect `L/U/T` roofs**, edit directly before building (`Delete`, `+ Wall`, `+ Door`, `+ Window`), use a transparent underlay in `2D Plan`, and auto-generate white default walls + glow lights + stair voids. |
-| **🤖 AI Architect + `NVIDIA NIM` + Pro Policy** | Supports **`NVIDIA NIM (build.nvidia.com)`**, **`Google Gemini`**, **`Anthropic Claude`**, **`OpenAI GPT`**, **`Custom Proxy`**, and the **Offline Revision Parser**. **Pro Mode** is dedicated to **`NVIDIA NIM`** with **unlimited** video renders; **non-Pro / other APIs** are limited to **`1` `.webm` video render per day**. |
-| **🔐 Offline ECDSA P-256 Enterprise Licensing** | Asymmetric digital signature verification (`ECDSA P-256 + SHA-256`, supporting `license.json` or compact `ENT1.<payload>.<sig>` tokens), separate entitlements for **Enterprise Studio** and **Offline AI** (`trial_30d` 1-month offline trial inside the Enterprise ZIP vs `subscription`), plus a *clock-rollback guard*. |
-| **💾 IndexedDB Auto-Save + `2D \| 3D` Gallery** | Automatic local saves on edit and before tab close/refresh; recent project cards with **`2D \| 3D`** preview toggles, `.glb`/`.gltf`/`.obj` loader/editor (`PR4Y_GLB_ASSETS` + **Color Override**), and optional **Online Portal sync** (save/delete individual *Angle/Shot* images). |
-| **🎬 Cinema V-Ray (`Architecture` & `Structure`)** | 12 integrated rendering techniques (`3-Mood`, `Daylight`/`Golden Hour`/`Blue Hour`, normal/roughness maps, clean GTAO, tight-fit 2K shadows, `Reflector` pool reflections + caustics, `Structural Summary` + `BBS Table`). |
-| **🧪 Automated Tests & CI** | **`npm test` (`21/21` passing)**: BIM invariants, L/U/T roofs, DXF/SVG scanner, offline revisions, BoQ/RAB persistence, ECDSA P-256 license crypto verification, daily video quota, and `NVIDIA NIM` Pro Mode policy. |
+| **🧩 Standalone `PR4Y Prop Studio` (`public/studio/`)** | Dedicated 3D + 2D orthographic prop editor opened in a new tab (`Prop Studio` button), keeping the main BIM bundle lighter. Includes **`3D \| Split \| 2D`**, 6-plane `Ortho2DPanel`, upgraded **`geometryBuilder.js`** & **`studioStore.js`**, **10 furniture/architectural templates**, **14 PBR presets**, custom textures, **Undo/Redo**, local `localStorage` library, `.pr4yprop.json`/`.GLB`/`.OBJ` export, and real-time **`BroadcastChannel('pr4y-prop-sync')`** sync into Core. |
+| **🏷️ Unified Floor Labels (`floorLabels[]`) & Locked-Top Walls** | A single floor slab supports multiple elevation/slope sub-zones via the right-panel **`Label Lantai`** dropdown (`+ Add`, `Delete`, `Offset X/Z`, `W × D`, wall height override). Lowered floors extend walls **downward**; raised floors trim walls from the bottom while keeping wall tops **locked level**. Displays dashed distance lines in 3D and exports automatically to **DED A3 (`ARS-02`)**. |
+| **🗺️ 2D Land Shape & Road Blueprint Editor** | Built right above templates in **New Project**. Supports **`Rectangle`**, **`Trapezoid`**, **`L-Shape`**, and **`Custom Free-Draw`** polygons (`0.5 m` snap), road sides (`Front`, `Back`, `Left`, `Right`, `Hook`, `None`), road width, live **Area (m²)** & **KDB %**. Syncs directly into `FloorPlan2D`, `Viewport3D`, `DED A3 (ARS-01)`, and **AI Architect** bounds. |
+| **🔆 Accessible 2D Grid Controls** | Inside `LEGEND WARNA 2D CLASSIC`: quick sizes (`0.25m–5m` + custom), brighter defaults, presets (`Normal`, `Terang`, `Kontras`, `Kuning`), color picker, brightness slider (`15%–100%`), and toggle saved locally in `localStorage`. |
+| **👁️ Room & Electricity/MCB Label Toggles** | **`Label Ruang Hijau`** includes an expandable per-room dropdown (`Show All` / `Hide All` + eye icons). A **`Label Listrik / MCB`** (`ON`/`OFF`) button right below it hides or shows floating **`ELECTRICITY • MCB`** 3D badges anytime. |
+| **⚡ Smart Auto-MCB, Multi-Gang Switch & PVC Pipe Fittings** | Placing 1 lamp or pipe returns cleanly to `select` (no accidental stacking). The 1st lamp auto-creates **1 Main MCB + 1 Switch**; extra lamps reuse the Main MCB and upgrade switches to **2/3/4-gang** *(or add separate switches)*. Live cable lengths feed straight into **RAB**. PVC pipes support extending (`0.2–20 m`), fittings (`Elbow 90°`, `Tee`, `Cross`, `Reducer`), and 1-click branches. |
+| **🏛️ Unified Built-in Building Template Gallery** | Single merged gallery (`TemplateGalleryModal.jsx`) covering **19 built-in templates** (**12 full-furniture Indonesian homes/ruko/kos** + **7 commercial/starter shells**) with category filters (**House, Shophouse/Shop, Kos, Building, Commercial, Other**) and search. Every loaded template is an **isolated deep clone** — edit & save freely locally without altering built-in templates. |
+| **🧠 Blueprint-First AI Architect (`BYOK` + Offline Brain)** | Bring your own key (`Gemini`, `Claude`, `OpenAI`, `Custom Proxy`) or use the built-in **Offline Revision Parser & Demo**. `aiBlueprintEngine.js` enforces semantic Blueprints, model-tier prompt calibration, unified **SNI/PBG Quality Gate** (`0–100`), **Design Critic**, **Budget-Aware** check, **1× targeted repair**, and a **fallback template** so you never hit a dead-end error. |
+| **🔒 `Lock Anchor`, Mini-Plan 2D Preview & Trace Log** | Lock any element (`PropertiesPanel` Lock button) so AI cannot move or delete it during incremental patches. **`AiMiniPlanPreview.jsx`** renders a live 2D SVG plan + land polygon + **KDB %** + **Explainable AI Trace Log** pills + quick revision chips + **Target Budget (Jt)** before applying to 3D. |
+| **📐 Multi-Floor Scanner, PDF 3-Stage Ingestor & `Video → 3D`** | Local scanner supports `.PNG`/`.JPG`/`.WEBP`/`.DXF`/`.SVG` for `L1/L2/L3`, auto-deskew, **`L/U/T` roof detection**, transparent 2D underlay, **2-point scale calibration**, and **Photo-to-BIM Facade Recipes**. `pdfPacketIngestor.js` handles multi-page PDF classification (`SITE_PLAN`, `DENAH`, `TAMPAK`, `POTONGAN`, `MEP`, `SPEK_RKS`, `BOQ_RAB`) & conflict detection. Includes browser-local **`Video → 3D`** keyframe extractor. |
+| **🧭 Tropical Orientation & `Dollhouse Cutaway` Mode** | `siteLandEngine.js` includes `NORTH_DIRECTION_OPTIONS` & tropical afternoon-sun orientation advice (service/bath on hot west, bedrooms on cool east, overstek recommendation). Header toolbar includes a 1-click **`Dollhouse`** button (hides roof & ceiling to inspect interiors cleanly). |
+| **💾 100% Local IndexedDB Auto-Save + `2D \| 3D` Gallery** | Automatic local saves (`PR4Y_BIM_DB` + `localStorage` backup), recent project cards with **`2D \| 3D`** thumbnails, `.glb`/`.gltf`/`.obj` local loader & editor (`PR4Y_GLB_ASSETS` + **Color Override**). Cloud storage / remote sync stay safely disabled offline. |
+| **🖥️ Clean 2-Row Header, Cinema V-Ray & No-WebGL Fallback** | 2-row `RibbonToolbar`, `Shot HD` + `Video` grouped inside `Modify / Multi-Select`, 12-technique **`Cinema V-Ray`** (`Architecture` & `Structure`), cross-browser adaptive `dpr`/shadows, and automatic **`Software3DFallback`** (interactive Canvas 2D 3D preview) when WebGL 2.0 is unavailable. |
+| **🧪 Automated Tests (`42/42 PASS`)** | Covers BIM invariants, L/U/T roofs, DXF/SVG scanner, floor label wall sync, site land engine, MEP auto-wiring, unified template catalog isolation, **AI Golden Benchmark (12 Indonesian house templates)**, PDF 3-stage ingestion, ECDSA license gate, and telemetry safety. |
 
 ---
 
-## 🏆 Edition Comparison: Free / Offline vs Pro Mode vs Enterprise
+## 🏆 Edition Comparison: Free / Offline vs Enterprise Plugin
 
-> **Important:** This GitHub repository contains **3D-PR4Y Core (Free / Offline)** with all BIM, `2D`, `Standard 3D`, `Cinema V-Ray`, `BoQ/RAB`, `DED A3`, `3D Export`, and `BYOK` (Bring-Your-Own-Key) API features. The **`PR4Y Enterprise Studio` plugin is sold separately** and is **not included** in this public repository.
+> **Important:** This GitHub repository contains **3D-PR4Y Core (Free / Offline)** with all local BIM, `2D`, `Standard 3D`, `Dollhouse`, `Cinema V-Ray`, `Prop Studio`, `BoQ/RAB`, `DED A3`, `3D Export`, and `BYOK` AI features. The **`PR4Y Enterprise Studio` plugin is sold separately** and is **not included** in this repository.
 
-| Feature / Aspect | **Free / Offline** *(This GitHub Repo)* | **Pro Mode** *(License + `NVIDIA NIM`)* | **Enterprise Studio Plugin** *(Separate ZIP + `license.json`)* |
-|---|---|---|---|
-| **Status / Pricing** | **Free & Source-Available** | Requires Active License | **Sold Separately** (single-company license) |
-| **2D/3D BIM Editor, Structure, MEP, Pool, Stairs** | ✅ Full (`1:1`) | ✅ Full (`1:1`) | ✅ Full (`1:1` real-time single-tab sync) |
-| **`Standard 3D` Graphics Mode (Lightweight / Low-Spec)** | ✅ Included | ✅ Included | ✅ Included |
-| **`Cinema V-Ray` Mode (`Architecture` & `Structure`)** | ✅ Included (12 render techniques, `Shot HD`) | ✅ Included | ✅ Included |
-| **`Enterprise Studio` Graphics Engine** | ❌ Not included | ✅ Unlocked with `license.json` | ✅ **Full Exclusive** (`public/enterprise/` plugin ZIP) |
-| **Local Studio HDRI (`.hdr`) + Sky Dome & Moving Clouds** | ❌ *(Procedural PMREM)* | ✅ If plugin installed | ✅ **Exclusive** (`atelier_day.hdr`, dynamic atmosphere) |
-| **Pool of 8 `PointLight`s + Tropical Rain + Water Ripples** | ❌ | ✅ If plugin installed | ✅ **Exclusive** |
-| **`Studio Pro` Drawer** *(Day-to-Night Reel, Construction Timelapse, Section Cut, Quick Theme Swapper, Before/After Split, 8 Bookmarks + Batch HD, 3D Client Note Pins, Contact Ground AO Skirt)* | ❌ | ✅ If plugin installed | ✅ **Exclusive** |
-| **`Hidden Line (Tech)` Mode** | ✅ Included | ✅ Included | ✅ Included (1-click `Tech`) |
-| **White-Label Company Logo & Welcome Message** | ❌ | ✅ From `license.json` | ✅ **Exclusive** (per company + `Shot HD` watermark) |
-| **Auto-Updating `3D .GLB` Catalog (GitHub) & `.GLB`/`.OBJ` Editor** | ✅ Local loader & editor | ✅ + Catalog auto-sync | ✅ + `PR4Y_GLB_BINARY` bridge to Enterprise |
-| **AI Architect Providers (`BYOK` own API key)** | ✅ `Gemini`, `Claude`, `GPT`, `NVIDIA NIM`, `Custom Proxy` | 🔒 **`NVIDIA NIM` only** (`build.nvidia.com`) | 🔒 **`NVIDIA NIM` only** (`build.nvidia.com`) |
-| **Offline AI** *(2D → 3D Floorplan Scan & Offline Revision)* | ⚠️ Requires Enterprise license for full access | ✅ **`trial_30d` (1 month offline)** on ZIP or **continuous** with subscription | ✅ **1 month offline** (`trial_30d`) / **full** with subscription |
-| **Video Preview Render (`.webm`)** | ⚠️ **`1` video / day** *(non-Pro / other APIs)* | ✅ **Unlimited** | ✅ **Unlimited** |
-| **BoQ / RAB, AHSP, Clash Detection, DED A3 (9 Sheets)** | ✅ Complete | ✅ Complete | ✅ Complete (`1:1` synced) |
-| **Import/Export (`JSON`, `GLB`, `OBJ`, `PY`, `DAE`, `RB`, `IFC4`, `DXF`, `HTML5`)** | ✅ Complete | ✅ Complete | ✅ Complete |
-| **No-WebGL Fallback (`Software3DFallback`)** | ✅ Included | ✅ Included | ✅ Included |
-| **IndexedDB Auto-Save & `2D \| 3D` Gallery** | ✅ Included | ✅ Included | ✅ Included + optional Portal sync |
-| **Offline License Verification (`ECDSA P-256`)** | *(Gate ready, no private key)* | ✅ Active via `license.json` / `ENT1.` | ✅ Active via `license.json` / `ENT1.` |
+| Feature / Aspect | **Free / Offline** *(This GitHub Repo)* | **Enterprise Studio Plugin** *(Sold Separately ZIP + `license.json`)* |
+|---|---|---|
+| **Availability** | **Free & Source-Available** | **Sold Separately** (single-company license) |
+| **2D/3D BIM Editor, Structure, MEP, Pool, Stairs** | ✅ Full (`1:1`) | ✅ Full (`1:1` real-time single-tab sync) |
+| **Standalone `PR4Y Prop Studio` (`public/studio/`)** | ✅ Full Local Mode (`.json`/`.GLB`/`.OBJ`) | ✅ Full Local Mode |
+| **19 Built-in Building Templates (Deep Clone)** | ✅ Included | ✅ Included |
+| **`Standard 3D`, `Dollhouse` & `Cinema V-Ray`** | ✅ Included (12 render techniques, `Shot HD`) | ✅ Included |
+| **`Enterprise Studio` Engine + `X-Ray RAB Sync`** | ❌ Not included | ✅ **Exclusive** (`public/enterprise/` plugin ZIP) |
+| **Local Studio HDRI (`.hdr`), Dynamic Sky & Rain** | ❌ *(Procedural PMREM)* | ✅ **Exclusive** |
+| **`Studio Pro` Drawer** *(Timelapse, Section Cut, Theme Swapper, Before/After, 8 Bookmarks + Batch HD, 3D Pins)* | ❌ | ✅ **Exclusive** |
+| **White-Label Company Logo & Watermark** | ❌ | ✅ **Exclusive** (per company) |
+| **AI Architect (`BYOK` own key + Offline Brain)** | ✅ `Gemini`, `Claude`, `GPT`, `Custom Proxy`, `Offline` | ✅ All active providers + `trial_30d` / subscription Offline AI |
+| **Video Preview Render (`.webm`)** | ⚠️ **`1` video / day** | ✅ **Unlimited** |
+| **BoQ / RAB, AHSP, Clash, SNI Audit, DED A3 (9 Sheets)** | ✅ Complete | ✅ Complete (`1:1` synced) |
+| **No-WebGL Fallback (`Software3DFallback`)** | ✅ Included | ✅ Included |
+| **IndexedDB Auto-Save & `2D \| 3D` Gallery** | ✅ 100% Local | ✅ 100% Local |
+| **Offline License Verification (`ECDSA P-256`)** | *(Gate ready, no private key)* | ✅ Active via `license.json` / `ENT1.` |
 
-### 🎨 Key Visual Differences: `Standard 3D` vs `Cinema V-Ray` vs `Enterprise Studio`
+### 🎨 Visual Differences: `Standard 3D` vs `Cinema V-Ray` vs `Enterprise Studio`
 
-1. **`Standard 3D` (Free — Built for Speed & Drafting)**
-   - Optimized for **laying out floorplans, structure, openings, stairs, and BoQ/RAB** lightly (`60 FPS` on standard or low-spec laptops).
-   - No heavy post-processing; adaptive shadows default off on the `Lite` preset; 100% offline PBR textures.
-2. **`Cinema V-Ray` (Free — Fast Presentation & Structure)**
-   - Adds **12 rendering techniques** inside the Core editor: 3 moods (`Daylight` / `Golden Hour` / `Blue Hour`), procedural normal & roughness maps, `GTAOPass`, `UnrealBloomPass`, tight-fit shadows, `Reflector` pool reflections + caustics, and **`Structure` mode (`Concrete`, `Rebar`, `Load Path`, `Ratio`, `BBS Table`)**.
-   - **Browser-friendly:** on `Lite`/`Balanced` presets, `MSAA` is disabled (`samples: 0`) and AO/shadow map resolution scales down automatically for smooth performance on Chrome, Firefox, and Edge.
-3. **`Enterprise Studio` (Plugin Sold Separately — Premium Client Presentation)**
-   - Runs from the pre-built **`public/enterprise/`** package inside a **single tab** with **instant `1:1` sync (`< 5 ms` selection click without rebuilding geometry!)**.
-   - **Key visual advantages over Core:**
-     - **Local Studio HDRI (`.hdr`)** + atmospheric Sky Dome with **moving clouds & dynamic sun** (`Dawn` / `Midday` / `Golden` / `Blue` / `Night`) + **`Tropical Rain` mode with water ripples**.
-     - **Optimized pool of 8 `PointLight`s** for interior/exterior glow + **Contact Ground AO Skirt** so buildings sit naturally on the ground.
-     - **Client Presentation Tools (`Studio Pro` Drawer):** **`Day-to-Night Reel`**, **`Construction Timelapse`**, **`3D Section Cut`**, **`Quick Theme Swapper`**, **`Before/After Split Slider`**, **`8 Camera Bookmarks + Batch HD`**, and **`3D Client Note Pins`**.
-     - **White-Label Branding:** company name, logo, welcome message, and professional watermarks on **`Shot HD`** exports — verified 100% offline via **`ECDSA P-256`** without compromising project privacy.
-     - **Hardware Auto-Detection:** automatically detects iGPU / `<= 4 GB` RAM / `<= 4` CPU cores to keep frame rates smooth with zero manual tuning.
+1. **`Standard 3D` (Free — Speed & Drafting):** Lightweight `60 FPS` drafting for floorplans, structure, openings, MEP, and BoQ/RAB, plus 1-click **`Dollhouse`** cutaway.
+2. **`Cinema V-Ray` (Free — Fast Presentation & Structure):** 12 rendering techniques inside Core (`Daylight` / `Golden Hour` / `Blue Hour`), procedural normal & roughness maps, `GTAOPass`, `UnrealBloomPass`, tight-fit shadows, `Reflector` pool reflections + caustics, and **`Structure` mode (`Concrete`, `Rebar`, `Load Path`, `Ratio`, `BBS Table`)**.
+3. **`Enterprise Studio` (Plugin Sold Separately):** Pre-built `public/enterprise/` addon with local HDRI (`.hdr`), moving clouds, **`Tropical Rain`**, 8-light pool, **Contact Ground AO Skirt**, **`X-Ray + RAB Sync` floating cost badges**, **`Studio Pro` Drawer**, **White-Label Branding**, and hardware auto-detection.
 
 ---
 
@@ -98,8 +79,8 @@
 
 | # | Section |
 |---|---------|
-| 1 | [What's New (v38.0.0)](#-whats-new-v3800) |
-| 2 | [Edition Comparison & Visual Differences](#-edition-comparison-free--offline-vs-pro-mode-vs-enterprise) |
+| 1 | [What's Included (v38.0.0)](#-whats-included-in-this-offline-repository-v3800) |
+| 2 | [Edition Comparison & Visual Differences](#-edition-comparison-free--offline-vs-enterprise-plugin) |
 | 3 | [About](#-about) |
 | 4 | [Interface Map](#-interface-map) |
 | 5 | [Workflow](#-workflow) |
@@ -118,13 +99,13 @@
 
 ## 🏛 About
 
-**3D-PR4Y** is a *web-based Architectural BIM Studio* for architectural modeling, BoQ/RAB cost estimation, and DED A3 construction documentation directly in the browser.
+**3D-PR4Y** is a *local / offline-first Architectural BIM Studio* running completely in the browser for architectural modeling, BoQ/RAB cost estimation, and DED A3 construction documentation — no backend server or database required.
 
 Built for:
 - **Architects and drafters** who want to draw floorplans, elevations, and sections with live 3D control
 - **Estimators and contractors** who need automated BoQ/RAB quantities straight from the building model
-- **Developers and property owners** who want to visualize projects before construction begins
-- **Architecture and civil engineering students** learning BIM without heavy software licensing costs
+- **Developers and property owners** who want to visualize projects offline before construction
+- **Architecture and civil engineering students** learning BIM without heavy licensing costs
 
 ---
 
@@ -134,13 +115,11 @@ Built for:
 
 | Area | Location | Purpose |
 |------|----------|---------|
-| **01 Ribbon Toolbar (Clean 2-Row)** | Top (header) | **Row 1:** `3D-PR4Y` Brand, `New`, `Save`, `Load`, `Undo/Redo`, `History`, `AI Architect`, `Scan Floorplan`, `Mode ▾` (`Standard 3D` / `V-Ray` / `Enterprise`), `EN \| ID`, `Pro Menu`, `About`. **Row 2:** `3D \| 2D \| Split`, `Prop`, `Level + Floor`, `Duplicate/Rotate/Mirror`, `Property`, `Material`, `X-Ray`, `Annotate`, `Clash`, `BOQ/RAB`, `Render Real-Life`, `DED A3`, `Export 3D ▾`. |
-| **02 Properties Panel** | Left | Selected element inspector (dimensions, position, material, pricing, **Align Roof**, **door swing direction**, GLB/OBJ **Color Override**) with full bilingual `ID ↔ EN` switching. |
-| **03 Modeling Canvas** | Center | 3D Viewport (plus automatic **`Software3DFallback`** when WebGL is unavailable), `2D Floor Plan`, `Split 3D+2D`, and the **`Modify / Multi-Select`** panel featuring **`Shot HD` + `Video`** side by side (in `V-Ray` & `Enterprise` modes). |
+| **01 Ribbon Toolbar (Clean 2-Row)** | Top (header) | **Row 1:** `3D-PR4Y` Brand, `New`, `Save`, `Load`, `Undo/Redo`, `History`, `AI Architect`, `Scan Floorplan`, `Mode ▾` (`Standard 3D` / `V-Ray` / `Enterprise`), `EN \| ID`, `Pro Menu`, `About`. **Row 2:** `3D \| 2D \| Split \| Dollhouse`, **`Prop Studio`** *(opens local `/studio/` tab)*, `Level + Floor`, `Duplicate/Rotate/Mirror`, `Property`, `Material`, `X-Ray`, `Annotate`, `Clash`, `BOQ/RAB`, `Render Real-Life`, `DED A3`, `Export 3D ▾`. |
+| **02 Properties Panel** | Left | Element inspector (dimensions, position, material, **Lock Anchor** button, **`Label Lantai`** dropdown, switch gang selector, PVC pipe length/fittings, live cable RAB, GLB **Color Override**) with bilingual `ID ↔ EN`. |
+| **03 Modeling Canvas** | Center | 3D Viewport (+ **`Software3DFallback`**), `2D Floor Plan` (with accessible grid controls), `Split 3D+2D`, and `Modify / Multi-Select` panel featuring **`Shot HD` + `Video`**. |
 | **04 Tool Dock** | Bottom | Select, Pan, Move, Join, Measure, Wall, Glass, Shape, Door, Window, Floor, Stair, Ceiling, Roof, Room, Pool, Column, Beam, Foundation, Pipe, Duct, Family. |
-| **05 Project Browser** | Right | **`Segments`** tab (Active Segments & BoQ/RAB; 1-click any category to batch-edit paint/plaster, floor controls, Room Label toggle), **`Clash`**, and **`Budget / Funds`**. |
-
-> **Tip:** Collapse the right panel using the `›` button for a much larger 3D/2D workspace.
+| **05 Project Browser** | Right | **`Segments`** tab (**`Label Ruang Hijau`** dropdown + **`Label Listrik / MCB`** toggle + batch paint/plaster), **`Clash`**, and **`Budget / Funds`**. |
 
 ---
 
@@ -149,83 +128,57 @@ Built for:
 ![Workflow Diagram](./docs/github-workflow.svg)
 
 ```
-Create a New Project (or Resume from the 2D | 3D Auto-Save Gallery)
+Create a New Project (2D Land Shape & Road Blueprint — or Resume Local 2D | 3D Gallery)
       │
       ▼
-Set building size, budget scheme, and graphics mode (Lite / V-Ray / Enterprise*)
+Build the BIM Model (Manual / 19 Built-in Templates / Floorplan Scan / AI Architect / Prop Studio)
+  ├─ Walls, floors (with floorLabels[] & locked-top wall sync), roofs (Hip/Gable/L/U/T)
+  ├─ Doors, windows, stairs, columns, beams, foundations, swimming pool
+  ├─ Smart MEP: auto MCB + multi-gang switches + live cable RAB + extendable PVC pipes
+  └─ Custom Props & .GLB/.OBJ via standalone PR4Y Prop Studio (/studio/)
       │
       ▼
-Build the BIM Model (Manual / 2D Floorplan Scan / AI Architect)
-  ├─ Walls, floors, roofs (Hip/Gable/L/U/T), stairs, columns, beams, foundations
-  ├─ Doors & windows (auto-hosted into walls + anti-overlap)
-  ├─ Rooms/zones for labeling & area calculations
-  └─ MEP: pipes, ducts, electrical, trim molding, corrugated roof + editable .GLB/.OBJ
+Review, Lock & Validate (100% Local)
+  ├─ Unified SNI Quality Gate (0–100), Design Critic, Budget-Aware & Trace Log
+  ├─ Lock Anchor elements (read-only for AI incremental patches)
+  ├─ Clash Detection + X-Ray Anatomy + Dollhouse Cutaway + Hidden Line (Tech)
+  └─ Room & Electricity/MCB label visibility toggles
       │
       ▼
-Review & Validate
-  ├─ Clash Detection (right tab: Clash) + persistent ignore list
-  ├─ Indicative SNI-based design guidelines
-  └─ Structural anatomy X-Ray, rebar overlay & Hidden Line (Tech)
-      │
-      ▼
-BoQ/RAB, Visualization & Documentation
-  ├─ Calculate costs & work schedule (Excel / CSV / PDF)
-  ├─ DED A3 Studio (9 sheets: ARS-01 through MEP-01)
-  └─ Shot HD (.png) & Video Preview (.webm) — straight from the Modify panel
-      │
-      ▼
-Export & Handoff
-  ├─ Native: .3dpr4y.json (+ IndexedDB auto-save & optional Portal sync)
-  ├─ 3D: GLB, OBJ, Blender .py, SketchUp .dae / .rb
-  └─ BIM & CAD: IFC4, DXF, SVG, Standalone HTML5 3D
+BoQ/RAB, Visualization, Documentation & Export
+  ├─ Excel / CSV / PDF BoQ & AHSP • DED A3 Studio (9 sheets incl. Site & Floor Labels)
+  ├─ Shot HD (.png) & Video Preview (.webm)
+  └─ .3dpr4y.json (local + IndexedDB) / GLB / OBJ / PY / DAE / RB / IFC4 / DXF / HTML5
 ```
-
-*\*Enterprise Mode requires the separate plugin ZIP package & `license.json`.*
 
 ---
 
 ## 🎛 Features
 
-### 🧱 Architectural Modeling
-- **Walls:** straight (multi-point chain drawing), automatic miter joins, angle snap (`30°/45°/60°/90°`/free), curved walls (Single Arc, Serpentine, Battered, Colonnade, Ribbed, Cantilever), and Curtain Wall / glazing (4 aluminum frame systems).
-- **Openings:** 7 door styles + 7 window styles (including 6 curved variations & empty openings), `0–100%` swing opening, **`Swing Out` / `Swing In`** options, **anti-overlap** protection, and **`2D / 3D`** previews per card in the **Property** menu.
-- **Floors, Ceilings & Roofs:** 14 floor materials + 7 tile patterns, automatic concrete roof slabs, 4 3D ceiling models, multi-type roofs (`Hip`, `Gable`, `Shed`, `Cross-Gable`, **`l_hip`**, **`l_gable`**, **`u_hip`**, **`t_hip`**) with downward-facing soffits & open courtyards, 10 corrugated 3D sheet roofs + 6 3D roof tiles, 3 roof truss systems, and **Align Roof**.
-- **Structure, Stairs, Pools & MEP:** columns/beams/pad footings (`D10–D19`, SNI 2847:2019 reference), 6 multi-floor stair designs + automatic ceiling/slab void cutting, excavated swimming pools (4 materials + ladder + LED), PVC pipes, HVAC ducts, electrical + automatic NYM cables, and 12 auto-mitered trim moldings.
+### 🧱 Architectural Modeling & Site Controls
+- **Land Blueprint & Road Editor (`siteLandEngine.js`):** `rect`, `trapezoid`, `l_shape`, `custom` polygon, road placement, tropical sun orientation (`northAngle`), live `Area (m²)` & `KDB %`.
+- **Unified Floor Labels (`floorLabelEngine.js`):** multi-label elevation/slope zones inside one floor slab with automatic **locked-top wall height syncing** and A3 sheet output.
+- **Walls, Openings & Roofs:** straight/miter/curved walls, Curtain Walls, 7 door + 7 window styles (anti-overlap), Hip/Gable/Shed/Cross-Gable/`l_hip`/`l_gable`/`u_hip`/`t_hip`, 10 corrugated roofs + 6 3D tile styles, and **Align Roof**.
+- **Structure, Stairs & Pools:** columns/beams/pad footings (`D10–D19`, SNI 2847:2019 reference), 6 multi-floor stair designs + automatic void cutting, excavated swimming pools (4 materials + ladder + LED).
+- **Smart MEP & Custom Props:** auto **Main MCB**, multi-gang switches (`1–4` buttons), live cable lengths & RAB, extendable PVC pipes with `Elbow`/`Tee`/`Cross`/`Reducer` fittings, 12 trim moldings, and standalone **`PR4Y Prop Studio` (`public/studio/`)**.
 
-### 🏗 BIM, Visibility & `Segments`
-- **`Segments` Tab (replaces `Model`):** click **once** on a category row (e.g. `Walls & Partitions (12)`) to select all visible elements and batch-edit **Cement Plaster**, **16 paint colors + color picker**, or **paint gloss** (non-wall elements are safely skipped).
-- **Per-element eye toggle**, **Multi-floor** (Copy Plan / Slab Only / Empty Floor), **Floor Focus**, **Room/Zone** + 3D labels, persistent **Clash Detection** (`ignoredClashKeys`), **X-Ray Anatomy**, **3D Section Cut**, and **Exploded View + Callouts**.
+### 🤖 Blueprint-First AI Architect (`BYOK`) & Offline Tools
+- **Compact Semantic Blueprints (`aiBlueprintEngine.js`):** calibrated prompts per model tier, unified **SNI/PBG Quality Gate**, **Design Critic**, **Budget-Aware** target check, **1× targeted repair**, **fallback Indonesian templates**, **`Lock Anchor`**, and **`AiMiniPlanPreview`** (2D SVG + KDB % + Trace Log + quick revision chips).
+- **Multi-Format Local Ingestion (`pdfPacketIngestor.js` & `floorplanVisionEngine.js`):** scan `.PNG`/`.JPG`/`.WEBP`/`.DXF`/`.SVG`/`.PDF`, classify multi-page PDFs (`SITE_PLAN`, `DENAH`, `TAMPAK`, `POTONGAN`, `MEP`, `SPEK_RKS`, `BOQ_RAB`), detect conflicts, calibrate with **2-point scale**, and extract **Photo-to-BIM Facade Recipes**.
+- **Built-in Offline Demo & Revision Parser:** test AI layouts & quick prompt revisions without spending API credits.
 
-### 💰 BoQ / RAB, Budget & DED A3 (9 Sheets)
-- 2 budget schemes (**Budget Limit** vs **Total Work Cost**), *auto-downgrade material*, *budget top-up*, automatic quantity take-off (paint, concrete, pipes, wiring, Watt/Ampere MCB), plus **Excel / CSV / PDF** exports.
-- **DED A3 Studio (9 sheets):** `ARS-01` Site Plan, `ARS-02` Floor Plans, `ARS-03` 4-Side Elevations, `ARS-04` Sections, `ARS-05` Roof Plan, `ARS-06` Door/Window Details, `ARS-07` Specs & Quantity Table, `STR-01` Structure, `MEP-01` MEP & BoQ. *(Indicative only — must be reviewed by a licensed professional prior to construction.)*
-
-### 🎨 Materials, `Hidden Line (Tech)` & Rendering
-- **14 procedural 100% offline PBR textures** (seamless toroidal wrap for `aci_semen`, `cat_tembok`, `kamprot_tekstur` — zero tiling seams).
-- **Consistent `Hidden Line (Tech)`** across all modes (`Standard 3D`, `V-Ray`, `Enterprise`) for crisp white-paper technical line drawings.
-- **Editable `.GLB` / `.GLTF` / `.OBJ`:** binary storage in IndexedDB (`PR4Y_GLB_ASSETS`) + **Color Override** inside the Properties panel.
-- **AI Real-Life Render & Walkthrough:** automatic viewport capture, photorealistic architectural prompt builder (`ID`/`EN`), First-Person walkthrough (`WASD` + mouse look), and **`.webm`** video recording (`1`/day non-Pro, **unlimited** in Pro Mode).
-
-### 🤖 AI Architect, `2D Floorplan Scan` & Pro Mode Policy
-- **Multi-Provider AI:** `NVIDIA NIM (build.nvidia.com)` *(required & exclusive for Pro Mode)*, `Google Gemini`, `Anthropic Claude`, `OpenAI GPT`, `Custom Proxy Server`, and `sessionOnlyKey` option (`sessionStorage`).
-- **AI Swarm Build (`AiBuildAnimator3D`)** & automatic validators (`repairJsonString`, `cleanAndDeOverlapAiWalls`, `enforceLogicalMaterialsByType`, `L/U/T` roof guards).
-- **Smart Floorplan Scanner (`L1/L2/L3`):** supports `.PNG`/`.JPG`/`.WEBP`/`.PDF`/`.DXF`/`.SVG`, auto-deskew, `L/U/T` roof detection, interactive corrections before 3D build, and transparent underlay in `2D Plan`.
-- **Offline AI Policy:** on Enterprise packages, **Offline AI runs for 1 month (`trial_30d`)** from license issue — or **continuously** for active Enterprise subscribers (3D editing & rendering remain active if Offline AI expires).
-
-### 💾 IndexedDB Auto-Save & Optional Portal Sync
-- Auto-saves to `PR4Y_BIM_DB` (IndexedDB) + `localStorage` backup with smart debouncing (`3.5s`) and a `60s` interval without freezing the GPU.
-- Recent project gallery inside `NewProjectModal` complete with **`2D | 3D`** preview toggles.
-- **Optional Online Portal:** when hosted alongside the Portal backend (`GET /api/v1/auth/me` JSON), `Save` and **`Shot HD`** automatically sync to member accounts (with per-image deletion by members or admins). When running **standalone / offline**, all Portal calls fail silently with zero console errors.
+### 🎨 Materials, Visualization & Local Persistence
+- **14 procedural 100% offline PBR textures** (seamless toroidal wrap — zero tiling seams).
+- **Consistent `Hidden Line (Tech)`**, **`Dollhouse Cutaway`**, **`Standard 3D`**, and **`Cinema V-Ray`** (12 render techniques + Structure/BBS view).
+- **Editable `.GLB`/`.GLTF`/`.OBJ`** stored locally in IndexedDB (`PR4Y_GLB_ASSETS`) with **Color Override**.
+- **IndexedDB Auto-Save (`PR4Y_BIM_DB`)** + `localStorage` backup + `2D | 3D` project thumbnails.
 
 ---
 
 ## 📦 Import & Export Formats
 
-### Import (Universal Loader)
-`.3dpr4y.json` · `.glb` / `.gltf` · `.obj` *(editable mesh)* · `.py` *(snapshot)* · `.dae` *(snapshot)* · `.rb` *(snapshot)* · `.ifc` *(lightweight bounding box)* · `.dxf` *(limited)* · `.html` *(snapshot)* · `.svg` *(snapshot / scanner)* · `.csv` *(snapshot)* · `.pdf` *(page 1 for Floorplan Scan)*.
-
-### Export
-`.3dpr4y.json` · `.glb` · `.obj` · `.py` *(Blender bpy)* · `.dae` *(SketchUp COLLADA)* · `.rb` *(SketchUp Ruby)* · `.ifc` *(IFC4)* · `.dxf` *(AutoCAD 2D)* · `.html` *(Standalone 3D)* · **DED A3** *(SVG / HTML / print)* · **BoQ/RAB** *(XLSX / CSV / PDF)* · **Shot HD** *(PNG)* · **Video Preview** *(WebM)*.
+- **Import:** `.3dpr4y.json` · `.glb`/`.gltf` · `.obj` · `.py` · `.dae` · `.rb` · `.ifc` · `.dxf` · `.html` · `.svg` · `.csv` · `.pdf` *(Floorplan Scan / Packet analysis)*.
+- **Export:** `.3dpr4y.json` · `.glb` · `.obj` · `.py` *(Blender)* · `.dae` *(COLLADA)* · `.rb` *(SketchUp)* · `.ifc` *(IFC4)* · `.dxf` *(AutoCAD 2D)* · `.html` *(Standalone 3D)* · **DED A3** *(9 sheets)* · **BoQ/RAB** *(XLSX/CSV/PDF)* · **Shot HD** *(PNG)* · **Video Preview** *(WebM)*.
 
 ---
 
@@ -233,71 +186,57 @@ Export & Handoff
 
 | Shortcut | Action | Shortcut | Action |
 |----------|--------|----------|--------|
-| `Ctrl+Z` | Undo | `WA` | Wall |
-| `Ctrl+Shift+Z` / `Ctrl+Y` | Redo | `DR` / `WN` | Door / Window |
-| `Ctrl+S` | Save project `.3dpr4y.json` | `FL` / `CE` / `RF` | Floor / Ceiling / Roof |
-| `Ctrl+A` | Select All (active floor) | `ST` / `PL` / `RM` | Stair / Pool / Room |
-| `Delete` / `Backspace` | Delete selected elements | `CL` / `BM` / `FD` | Column / Beam / Foundation |
-| `Escape` | Cancel tool / clear selection | `WS` / `GW` | Wall Shape / Glass Wall |
-| `H` / `PN` | Toggle Pan / Select | `PI` / `DT` / `CM` | Pipe / Duct / Family |
-| `F8` / `OR` | Toggle Ortho Lock | `CO` / `RO` / `DE` | Duplicate / Rotate 90° / Delete |
-| `MD` / `DI` / `MV` / `TR` | Select / Measure / Move Wall / Join | | |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo | `WA` / `GW` / `WS` | Wall / Glass Wall / Shape |
+| `Ctrl+S` | Save `.3dpr4y.json` | `DR` / `WN` | Door / Window |
+| `Ctrl+A` | Select All (active floor) | `FL` / `CE` / `RF` | Floor / Ceiling / Roof |
+| `Delete` / `Backspace` | Delete selected | `ST` / `PL` / `RM` | Stair / Pool / Room |
+| `Escape` | Cancel / clear selection | `CL` / `BM` / `FD` | Column / Beam / Foundation |
+| `H` / `PN` / `F8` | Pan / Select / Ortho | `PI` / `DT` / `CM` | Pipe / Duct / Family |
+| `MD` / `DI` / `MV` / `TR` | Select / Measure / Move / Join | `CO` / `RO` / `DE` | Duplicate / Rotate 90° / Delete |
 
 ---
 
 ## 🚀 Installation
 
-### Prerequisites
-- **Node.js** `>= 18.18.0` and **npm** `>= 10.0.0`
-- A modern browser (**Google Chrome**, **Microsoft Edge**, or **Firefox**) with **Graphics / Hardware Acceleration enabled** for full WebGL 2.0 *(without WebGL 2.0, the app falls back to `Software3DFallback` & `2D Plan`)*
-
-### Quick Start
 ```bash
 git clone https://github.com/Roryrockinland/3D-PR4Y.git
 cd 3D-PR4Y
 npm install
 ```
 
-> The `.npmrc` file configures `legacy-peer-deps=true` so Three.js + React Three Fiber install cleanly without peer dependency conflicts.
+> Requires **Node.js >= 18.18.0** and **npm >= 10.0.0**. `.npmrc` includes `legacy-peer-deps=true` for clean Three.js + React Three Fiber installation.
 
 ---
 
 ## ▶ Running the App
 
 ```bash
-# Development server (http://localhost:5173/)
-npm run dev
-
-# Development after clearing Vite cache & dist
-npm run dev:fresh
-
-# Production build (outputs to dist/)
-npm run build
-
-# Preview production build locally
-npm run preview
-
-# Run all automated unit tests
-npm test
-
-# Clean cache & dist folder
-npm run clean
+npm run dev        # Development server (http://localhost:5173/)
+npm run dev:fresh  # Dev after clearing Vite cache & dist
+npm run build      # Production build (dist/)
+npm run preview    # Preview production build locally
+npm test           # Run all 42 automated tests
+npm run clean      # Remove cache & dist
 ```
 
-> **Windows PowerShell users:** if `npm.ps1` is blocked by execution policy, use `npm.cmd install`, `npm.cmd run dev`, `npm.cmd run dev:fresh`, and `npm.cmd test`.
+> **Windows PowerShell:** if `npm.ps1` is restricted, use `npm.cmd`.
 
 ---
 
 ## 🧪 Automated Tests
 
-Run `npm test` (Node.js native test runner — **21/21 passing**):
-- **`tests/bim-invariants.test.mjs`** — `repairJsonString`, `applyAiPatchToProject`, `enforceArchitecturalLayoutRules`, **`L/U/T`** roof normals/soffits, `validateAndSnapAiProject`, offline `l_hip` sample.
-- **`tests/floorplan-and-offline.test.mjs`** — `SVG` & `DXF` parsers, `hip` vs `l_hip` roof detection, multi-floor white default build + stairs + auto lights, and `applyOfflineRevisionPrompt`.
-- **`tests/persistence-and-rab.test.mjs`** — persistence for `sunPath`, lights, Enterprise mode, and BoQ/RAB quantity & cost calculations.
-- **`tests/license-verifier.test.mjs`** — **ECDSA P-256** signature verification (`license.json` & `ENT1.*` tokens), tampered payload rejection, 30-day Offline AI expiration without disabling Enterprise, and *clock-rollback guard*.
-- **`tests/pro-policy.test.mjs`** — non-Pro **`1` video render/day** cap + next-day reset, **unlimited** Pro Mode, and blocking providers other than **`NVIDIA NIM`** in Pro Mode.
-
-> **Note:** 3 sample signature tests inside `license-verifier.test.mjs` are safely *skipped* when run in public CI environments without the owner's private sample files.
+Run `npm test` (Node.js native test runner — **42/42 passing**):
+- **`bim-invariants.test.mjs`** — JSON repair, AI patch, architectural rules, L/U/T roofs, offline sample.
+- **`floorplan-and-offline.test.mjs`** — SVG/DXF parsers, roof detection, multi-floor builder, offline revisions.
+- **`persistence-and-rab.test.mjs`** — `sunPath`, lights, Enterprise state, and BoQ/RAB calculations.
+- **`license-verifier.test.mjs`** — ECDSA P-256 verification (`license.json` / `ENT1.*`), tamper rejection, 30-day Offline AI guard, offline license lock.
+- **`pro-policy.test.mjs`** — daily video quota (`1/day` non-Pro, unlimited Pro) & unlocked local providers.
+- **`plan-to-3d-auto-designer.test.mjs`** — Blueprint `3×3` anti-clash, auto-roof, and `syncWallsToFloorLabels()`.
+- **`site-land-engine.test.mjs`** — land polygon area, shapes, edges, and hook road strips.
+- **`mep-auto-wiring.test.mjs`** — auto Main MCB, multi-gang switches, PVC pipe extend/fittings, AI `VALID_TYPES`.
+- **`template-catalog-unified.test.mjs`** — category classification & client deep-clone isolation.
+- **`ai-golden-benchmark.test.mjs`** — semantic Blueprint, model calibration, `locked` anchor protection, PDF 3-stage ingestion, tropical orientation, budget fit, fallback template, and all **12 built-in Indonesia house templates**.
+- **`visitor-telemetry.test.mjs`** — safe payload builder test (no API keys included).
 
 ---
 
@@ -305,11 +244,9 @@ Run `npm test` (Node.js native test runner — **21/21 passing**):
 
 The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP + single-company `license.json`) and is **not included** in this public GitHub repository.
 
-**Installation steps for Enterprise buyers:**
-1. Extract the Enterprise plugin ZIP into **`public/enterprise/`** (so `public/enterprise/index.html` and `public/enterprise/manifest.json` are present).
-2. Place **`license.json`** at **`public/enterprise/license.json`** (auto-detected), or click **`Mode → Enterprise → Upload license.json`** / paste an **`ENT1.xxx.yyy`** token.
-3. The app verifies the **ECDSA P-256** digital signature **100% offline** (the client embeds only the *public key*; the *private key* lives exclusively on the owner's Admin Panel server).
-4. Once activated: the editor displays company branding/logo, welcome message, the **`PRO`** badge, the `1:1`-synced **Enterprise Studio** engine, **`NVIDIA NIM` Pro Mode**, and **unlimited `.webm` video renders**.
+1. Extract the Enterprise plugin ZIP into **`public/enterprise/`**.
+2. Place **`license.json`** at **`public/enterprise/license.json`**, or upload via **`Mode → Enterprise → Upload license.json`** / paste an **`ENT1.xxx.yyy`** token.
+3. Verified **100% offline** via **ECDSA P-256** (public key only in client; private key stays strictly with the license issuer).
 
 ---
 
@@ -317,25 +254,23 @@ The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP 
 
 | Category | Library | Version |
 |----------|---------|---------|
-| **UI Framework** | React | 18.3.1 |
-| **Build Tool** | Vite | 6.0.11 |
-| **3D Rendering** | Three.js | r169 |
-| **React 3D** | @react-three/fiber / @react-three/drei | 8.17.10 / 9.114.3 |
-| **State Management** | Zustand | 4.5.5 |
-| **BIM / Spreadsheets** | web-ifc / xlsx | 0.0.64 / 0.18.5 |
-| **Styling & Icons** | Tailwind CSS / lucide-react | 3.4.15 / 0.454.0 |
-| **Licensing Crypto** | Web Crypto API (`ECDSA P-256 + SHA-256`) | Native Browser |
-| **Testing** | Node.js Test Runner (`node --test`) | Built-in |
+| **UI / Build** | React / Vite | 18.3.1 / 6.0.11 |
+| **3D Engine** | Three.js / R3F / Drei | r169 / 8.17.10 / 9.114.3 |
+| **State / Export** | Zustand / web-ifc / xlsx | 4.5.5 / 0.0.64 / 0.18.5 |
+| **Prop Studio** | Standalone Vite + React (`public/studio/`) | Three.js r169 |
+| **Licensing** | Web Crypto (`ECDSA P-256 + SHA-256`) | Native Browser |
+| **Testing** | Node.js Test Runner (`node --test`) | Built-in (`42/42`) |
 
 ---
 
 ## ⚠ Important Notes
 
-1. **Zero Secrets or API Keys:** This repository contains **no** API keys (`Gemini`, `Claude`, `OpenAI`, `NVIDIA NIM`), `.env*` files, private license keys, or the paid `public/enterprise/` plugin. Enter your own API key through the **`AI Architect`** UI (with the `sessionOnlyKey` option to keep it strictly in `sessionStorage`).
-2. **`Cinema V-Ray` & `Enterprise` Modes:** Utilize `GTAOPass`, `UnrealBloomPass`, `ContactShadows`, and adaptive shadows. On low-spec laptops/PCs, select the **`Lite`** preset inside **`Pro Menu`** or use **`Standard 3D`**.
-3. **Browsers Without WebGL 2.0:** The app will not crash — it automatically falls back to **`Software3DFallback`** (Canvas 2D 3D preview) and **`2D Plan`** mode. For full hardware acceleration, use Chrome, Edge, or Firefox with **Graphics / Hardware Acceleration** enabled.
-4. **Engineering & SNI Accuracy:** BoQ/RAB calculations, structural specs, BBS, and SNI validations are **indicative pre-design estimates** — they must be verified by a licensed architect or civil engineer prior to construction.
-5. **Legacy Archive:** Documentation from earlier releases (including archived local collaboration server notes) is preserved in [docs/CHANGELOG-legacy.md](./docs/CHANGELOG-legacy.md).
+1. **Zero Secrets or API Keys:** This repository contains **no** API keys, `.env*` files, private license keys, or paid `public/enterprise/` plugin files. Enter your own API key in **`AI Architect`** (optional `sessionOnlyKey` in `sessionStorage`).
+2. **100% Offline Safe:** All network hooks are optional and fail silently when running locally without any backend server — **zero console errors**.
+3. **Performance:** On low-spec PCs/laptops, select the **`Lite`** preset inside **`Pro Menu`** or use **`Standard 3D`**.
+4. **No-WebGL Fallback:** Automatically falls back to **`Software3DFallback`** & **`2D Plan`** when WebGL 2.0 is unavailable.
+5. **Engineering & SNI Accuracy:** BoQ/RAB, structural BBS, and SNI audit scores are **indicative pre-design estimates** — verify with a licensed professional before construction.
+6. **Docs & Roadmap:** See [docs/ROADMAP-AI-CONSISTENCY.md](./docs/ROADMAP-AI-CONSISTENCY.md) and [docs/CHANGELOG-legacy.md](./docs/CHANGELOG-legacy.md).
 
 ---
 
@@ -346,7 +281,7 @@ The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP 
 ```
   ╔══════════════════════════════════════════════════════╗
   ║                 3D-PR4Y v38.0.0                      ║
-  ║        Architectural BIM Studio — Web-based          ║
+  ║        Architectural BIM Studio — Offline Core       ║
   ╠══════════════════════════════════════════════════════╣
   ║  Created by  : Rory Prayana                          ║
   ║  AI Partners : Google Gemini & Claude (Anthropic)    ║

@@ -2,6 +2,11 @@ import React, { useMemo, useEffect } from 'react';
 import * as THREE from 'three';
 import { Edges, Html, Line } from '@react-three/drei';
 import { useBimStore } from '../store/useBimStore';
+import {
+  computeFloorLabelDistances,
+  computeLevelReferenceWallTopY,
+  formatFloorLabelSummary,
+} from '../engine/floorLabelEngine';
 import { useAiBuildStore } from '../store/useAiBuildStore';
 import GlbElementMesh from './GlbElementMesh';
 import { useV36SuiteStore } from '../store/useV36SuiteStore';
@@ -698,6 +703,7 @@ export default function BimElement({ element, clippingPlanes }) {
   const visualStyle = useBimStore((s) => s.visualStyle);
   const xrayConfig = useBimStore((s) => s.xrayConfig);
   const showRoomLabels = useBimStore((s) => s.showRoomLabels);
+  const showElectricityLabels = useBimStore((s) => s.showElectricityLabels);
   const lightsEnabled = useBimStore((s) => s.lightsEnabled);
   const renderQualityMode = useBimStore((s) => s.renderQualityMode);
   const realisticRenderEnabled = useBimStore((s) => Boolean(s.realisticRenderEnabled));
@@ -1088,7 +1094,9 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
       : isVrayStructMode && cinemaStructView === 'load_path' && isVrayStructElement
       ? 0.42
       : element.type === 'room'
-      ? isSelected
+      ? element.showAsRealSlab
+        ? 1.0
+        : isSelected
         ? 0.4
         : 0.22
       : isXray
@@ -1103,7 +1111,7 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
     vrayNonStructShell ||
     (isVrayRebarMode && isVrayStructElement) ||
     (isVrayStructMode && cinemaStructView === 'load_path' && isVrayStructElement) ||
-    element.type === 'room' ||
+    (element.type === 'room' && !element.showAsRealSlab) ||
     (isXray && (!isInternalCore || (showAnatomy && (element.type === 'column' || element.type === 'beam' || element.type === 'foundation'))))
   );
 
@@ -1131,6 +1139,20 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
         element.position[2] + explodeInfo.offset[2],
       ]
     : element.position;
+  const isFloorSloped =
+    element.type === 'floor' &&
+    (Math.abs(Number(element.slopeXDeg) || 0) > 0.01 ||
+      Math.abs(Number(element.slopeZDeg) || 0) > 0.01 ||
+      Math.abs(Number(element.rotation?.[0]) || 0) > 0.001 ||
+      Math.abs(Number(element.rotation?.[2]) || 0) > 0.001);
+  const renderRotation =
+    element.type === 'floor' && (element.slopeXDeg !== undefined || element.slopeZDeg !== undefined)
+      ? [
+          ((-Number(element.slopeZDeg) || 0) * Math.PI) / 180,
+          Number(element.rotation?.[1]) || 0,
+          ((Number(element.slopeXDeg) || 0) * Math.PI) / 180,
+        ]
+      : element.rotation;
   const effectiveOpacity = isSemiTransparentExplodeShell ? Math.min(finalOpacity, 0.58) : finalOpacity;
   const effectiveDepthWrite = isSemiTransparentExplodeShell ? false : depthWrite;
 
@@ -1147,10 +1169,11 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
     (element.roofCoveringType === 'seng' || ['hip', 'gable', 'shed'].includes(element.roofStyle || 'hip'));
 
   if (isIndivHidden) return null;
+  if (element.type === 'room' && !showRoomLabels && !element.showAsRealSlab) return null;
   if (vrayNonStructShell && cinemaShell === 'hidden' && element.type !== 'pool') return null;
 
   return (
-    <group position={renderPosition} rotation={element.rotation} onClick={handleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}>
+    <group position={renderPosition} rotation={renderRotation} onClick={handleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}>
       {element.type === 'glbmodel' && (
         <GlbModelMesh
           url={element.glbUrl}
@@ -1434,6 +1457,7 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
           isWireframe={isWireframe}
           lightsOn={lightsEnabled && visualStyle !== 'hiddenLine'}
           anyModalOpen={anyModalOpen}
+          showLabel={showElectricityLabels !== false}
           clippingPlanes={clippingPlanes}
         />
       )}
@@ -1493,7 +1517,7 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
           <mesh
             key={slabGeomKey}
             geometry={quadPrismGeometry || undefined}
-            castShadow={!isXray && element.type !== 'room' && element.type !== 'floor'}
+            castShadow={!isXray && element.type !== 'room' && (element.type !== 'floor' || isFloorSloped)}
             receiveShadow={!isXray && element.type !== 'room'}
             renderOrder={element.type === 'room' ? 1 : 0}
           >
@@ -1517,7 +1541,7 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
                 polygonOffsetFactor={1}
                 polygonOffsetUnits={1}
                 clippingPlanes={clippingPlanes}
-                side={stairCutouts.length > 0 ? THREE.DoubleSide : THREE.FrontSide}
+                side={stairCutouts.length > 0 || isFloorSloped ? THREE.DoubleSide : THREE.FrontSide}
               />
             ) : (
               <meshStandardMaterial
@@ -1554,12 +1578,205 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
                 polygonOffsetUnits={element.type === 'floor' ? 1 : element.type === 'room' ? -1 : 0}
                 wireframe={isWireframe}
                 clippingPlanes={clippingPlanes}
-                side={element.type === 'floor' && !isXray && !isWireframe && stairCutouts.length === 0 ? THREE.FrontSide : THREE.DoubleSide}
+                side={element.type === 'floor' && !isXray && !isWireframe && stairCutouts.length === 0 && !isFloorSloped ? THREE.FrontSide : THREE.DoubleSide}
               />
             )}
             {showElementEdges && <Edges threshold={15} color={edgeColor} />}
           </mesh>
         )}
+
+      {/* Custom Floor Grid (per-axis meter spacing), Per-Side Elevation Zones, & Unified Floor Label Parts */}
+      {element.type === 'floor' &&
+        (isSelected ||
+          element.showCustomGrid ||
+          (Array.isArray(element.elevationZones) && element.elevationZones.length > 0) ||
+          (Array.isArray(element.floorLabels) && element.floorLabels.length > 0)) && (() => {
+        const showGridLines = isSelected || element.showCustomGrid;
+        const stepX = Math.max(0.25, Math.min(20, Number(element.gridStepX) || 1.0));
+        const stepZ = Math.max(0.25, Math.min(20, Number(element.gridStepZ) || 1.0));
+        const topY = h / 2 + 0.015;
+        const lines = [];
+        if (showGridLines) {
+          for (let x = -w / 2; x <= w / 2 + 0.001; x += stepX) {
+            const cx = Math.min(w / 2, x);
+            lines.push([[cx, topY, -d / 2], [cx, topY, d / 2]]);
+          }
+          for (let z = -d / 2; z <= d / 2 + 0.001; z += stepZ) {
+            const cz = Math.min(d / 2, z);
+            lines.push([[-w / 2, topY, cz], [w / 2, topY, cz]]);
+          }
+        }
+        const zones = Array.isArray(element.elevationZones) ? element.elevationZones : [];
+        const fLabels = Array.isArray(element.floorLabels) ? element.floorLabels : [];
+        const levelObj = levels.find((l) => l.id === element.levelId);
+        const baseLevelElev = Number(levelObj?.elevation) || 0;
+        const refWallTopY = fLabels.length > 0 ? computeLevelReferenceWallTopY(elements, element.levelId, baseLevelElev) : baseLevelElev + 3.2;
+        const labelDistances = isSelected && fLabels.length >= 2 ? computeFloorLabelDistances(element) : [];
+        const activeLabelId = element.activeFloorLabelId || '__full__';
+        return (
+          <group name="floor-custom-grid-and-zones">
+            {lines.map((pts, idx) => (
+              <Line
+                key={`fg-${idx}`}
+                points={pts}
+                color={isSelected ? '#38bdf8' : '#64748b'}
+                lineWidth={isSelected ? 1.2 : 0.8}
+                transparent
+                opacity={isSelected ? 0.72 : 0.42}
+              />
+            ))}
+            {zones.map((z) => {
+              const delta = Number(z.deltaY) || 0;
+              const span = Math.max(0.2, Number(z.widthM) || 1.5);
+              let zw = w;
+              let zd = d;
+              let zx = 0;
+              let zz = 0;
+              if (z.side === 'north') {
+                zd = Math.min(d, span);
+                zz = -d / 2 + zd / 2;
+              } else if (z.side === 'south') {
+                zd = Math.min(d, span);
+                zz = d / 2 - zd / 2;
+              } else if (z.side === 'west') {
+                zw = Math.min(w, span);
+                zx = -w / 2 + zw / 2;
+              } else if (z.side === 'east') {
+                zw = Math.min(w, span);
+                zx = w / 2 - zw / 2;
+              }
+              const zh = Math.max(0.025, Math.abs(delta));
+              const zy = delta >= 0 ? h / 2 + zh / 2 : h / 2 - zh / 2 + 0.01;
+              return (
+                <mesh
+                  key={z.id}
+                  position={[zx, zy, zz]}
+                  castShadow={delta > 0}
+                  receiveShadow
+                >
+                  <boxGeometry args={[zw, zh, zd]} />
+                  <meshStandardMaterial
+                    color={delta >= 0 ? '#94a3b8' : '#1e3a5f'}
+                    roughness={0.55}
+                    metalness={0.05}
+                    transparent={delta < 0}
+                    opacity={delta < 0 ? 0.65 : 1}
+                    clippingPlanes={clippingPlanes}
+                  />
+                  {isSelected && (
+                    <Edges threshold={15} color={delta >= 0 ? '#34d399' : '#f59e0b'} />
+                  )}
+                </mesh>
+              );
+            })}
+            {/* Unified Floor Label Parts (`floorLabels[]`) — solid raised/lowered/sloped sub-slabs */}
+            {fLabels.map((lbl) => {
+              const lw = Math.max(0.4, Number(lbl.widthM) || 2);
+              const ld = Math.max(0.4, Number(lbl.depthM) || 2);
+              const lx = Number(lbl.offsetX) || 0;
+              const lz = Number(lbl.offsetZ) || 0;
+              const parentElev = Number(element.elevationOffset) || 0;
+              const lblElev = Number(lbl.elevationOffset) || 0;
+              const relDelta = lblElev - parentElev;
+              const lh = Math.max(0.08, h + Math.max(0, Math.abs(relDelta)));
+              // Keep top face aligned to `h/2 + relDelta` relative to parent floor top
+              const ly = h / 2 + relDelta - lh / 2;
+              const sxRad = ((Number(lbl.slopeXDeg) || 0) * Math.PI) / 180;
+              const szRad = ((Number(lbl.slopeZDeg) || 0) * Math.PI) / 180;
+              const isActiveLbl = isSelected && activeLabelId === lbl.id;
+              const accentCol = isActiveLbl ? '#22d3ee' : lbl.color || '#10b981';
+              const slabTint = isActiveLbl
+                ? '#0ea5e9'
+                : relDelta < -0.01
+                ? '#1e3a5f'
+                : relDelta > 0.01
+                ? '#64748b'
+                : '#475569';
+              const summary = formatFloorLabelSummary(lbl, baseLevelElev, refWallTopY);
+              return (
+                <group
+                  key={lbl.id}
+                  position={[lx, ly, lz]}
+                  rotation={[-szRad, 0, sxRad]}
+                >
+                  <mesh castShadow receiveShadow>
+                    <boxGeometry args={[lw, lh, ld]} />
+                    <meshStandardMaterial
+                      color={slabTint}
+                      roughness={0.55}
+                      metalness={0.08}
+                      transparent={isXray}
+                      opacity={isXray ? 0.35 : 1}
+                      polygonOffset
+                      polygonOffsetFactor={-1}
+                      polygonOffsetUnits={-1}
+                      clippingPlanes={clippingPlanes}
+                    />
+                    <Edges
+                      threshold={15}
+                      color={accentCol}
+                      visible={isSelected || isActiveLbl || Math.abs(relDelta) > 0.01}
+                    />
+                  </mesh>
+                  {showRoomLabels && !anyModalOpen && !showFloatingCostBadge && (
+                    <Html
+                      zIndexRange={[5, 0]}
+                      position={[0, lh / 2 + 0.18, 0]}
+                      center
+                      distanceFactor={15}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      <div
+                        className={`px-2 py-0.5 rounded border text-[9.5px] whitespace-nowrap font-semibold shadow-md ${
+                          isActiveLbl
+                            ? 'bg-cyan-950/95 border-cyan-300 text-cyan-100'
+                            : 'bg-emerald-950/90 border-emerald-500/70 text-emerald-100'
+                        }`}
+                      >
+                        {summary.name} • {summary.sizeText} • {summary.elevText}
+                        {summary.slopeText ? ` • ${summary.slopeText}` : ''}
+                        {` • ${summary.wallText}`}
+                      </div>
+                    </Html>
+                  )}
+                </group>
+              );
+            })}
+            {/* Dashed distance lines between sibling floor labels when selected */}
+            {labelDistances.map((seg) => {
+              const dyLine = h / 2 + 0.08;
+              return (
+                <group key={seg.id}>
+                  <Line
+                    points={[
+                      [seg.p1[0], dyLine, seg.p1[1]],
+                      [seg.p2[0], dyLine, seg.p2[1]],
+                    ]}
+                    color="#c084fc"
+                    lineWidth={1.6}
+                    dashed
+                    dashSize={0.22}
+                    gapSize={0.14}
+                  />
+                  {!anyModalOpen && (
+                    <Html
+                      zIndexRange={[5, 0]}
+                      position={[seg.mid[0], dyLine + 0.12, seg.mid[1]]}
+                      center
+                      distanceFactor={14}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      <div className="px-1.5 py-0.5 rounded bg-purple-950/95 border border-purple-400/80 text-[9px] font-mono font-bold text-purple-100 whitespace-nowrap shadow">
+                        {seg.distM.toFixed(2)} m
+                      </div>
+                    </Html>
+                  )}
+                </group>
+              );
+            })}
+          </group>
+        );
+      })()}
 
       {/* v18.0 + v35.0: Anatomi Besi Struktur & Rangka (Aktif saat X-Ray maupun Exploded View Section Cut!) */}
       {showAnatomy &&
@@ -1591,9 +1808,15 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
       )}
 
       {element.type === 'room' && showRoomLabels && !anyModalOpen && !showFloatingCostBadge && (
-        <Html zIndexRange={[5, 0]} position={[0, 0.45, 0]} center distanceFactor={16} style={{ pointerEvents: 'none' }}>
+        <Html zIndexRange={[5, 0]} position={[0, Math.max(0.45, h / 2 + 0.35), 0]} center distanceFactor={16} style={{ pointerEvents: 'none' }}>
           <div className="px-2 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/70 text-[10px] text-emerald-200 whitespace-nowrap font-semibold shadow">
             {element.name} — {(w * d).toFixed(1)} m²
+            {Math.abs(Number(element.elevationOffset) || 0) > 0.005
+              ? ` • ${Number(element.elevationOffset) > 0 ? '+' : ''}${Number(element.elevationOffset).toFixed(2)}m`
+              : ''}
+            {Math.abs(Number(element.slopeXDeg) || 0) > 0.1 || Math.abs(Number(element.slopeZDeg) || 0) > 0.1
+              ? ` • ∠${Number(element.slopeXDeg || 0).toFixed(0)}°/${Number(element.slopeZDeg || 0).toFixed(0)}°`
+              : ''}
           </div>
         </Html>
       )}

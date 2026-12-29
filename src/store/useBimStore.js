@@ -50,8 +50,10 @@ import { getMouldingMeta, computeMouldingPathLength } from '../engine/mouldingCa
 import {
   getElectricityMeta,
   getPvcPipeMeta,
+  getPipeFittingMeta,
   computeWallSurfaceSnap,
   computeCeilingSurfaceSnap,
+  buildAutoMcbAndSwitchForLamp,
 } from '../engine/mepPropertyCatalog';
 import { getSengRoofMeta } from '../engine/sengRoofCatalog';
 import { importAnyProjectFile } from '../utils/universalProjectImporter';
@@ -406,12 +408,59 @@ export function buildStarterBuildingElements({
       material: 'glass',
       hostId: null,
     },
-    // Automatic residential smooth-glow lighting package (interior + porch + facade sconces)
+    // Automatic residential smooth-glow lighting package + 1 MCB LUAR + 1 Saklar DALAM
+    {
+      id: 'el-mcb-main-1',
+      type: 'electricity',
+      mepItemId: 'elec_mcb_box',
+      mountPlane: 'wall',
+      hostWallId: 'el-wall-south',
+      name: 'Box MCB Utama (Luar)',
+      levelId: 'L1',
+      position: [
+        Number(Math.max(-cornerX + 0.55, doorOffset - doorW / 2 - 0.85).toFixed(3)),
+        1.65,
+        Number((cornerZ + halfT + 0.068).toFixed(3)),
+      ],
+      dimensions: [0.34, 0.44, 0.13],
+      rotation: [0, 0, 0],
+      watts: 0,
+      cableType: 'NYM 3×4mm²',
+      material: 'pvcPipe',
+      hostId: null,
+      autoCreated: true,
+    },
+    {
+      id: 'el-switch-main-1',
+      type: 'electricity',
+      mepItemId: 'elec_switch_socket',
+      mountPlane: 'wall',
+      hostWallId: 'el-wall-south',
+      mcbId: 'el-mcb-main-1',
+      switchGangs: 2,
+      linkedLampIds: ['el-lamp-living-1', 'el-lamp-porch-1'],
+      name: 'Saklar Seri Dalam (2 Tombol)',
+      levelId: 'L1',
+      position: [
+        Number(Math.min(cornerX - 0.55, doorOffset + doorW / 2 + 0.28).toFixed(3)),
+        1.2,
+        Number((cornerZ - halfT - 0.022).toFixed(3)),
+      ],
+      dimensions: [0.16, 0.095, 0.038],
+      rotation: [0, Math.PI, 0],
+      watts: 0,
+      cableType: 'NYM 3×1.5mm²',
+      material: 'pvcPipe',
+      hostId: null,
+      autoCreated: true,
+    },
     {
       id: 'el-lamp-living-1',
       type: 'electricity',
       mepItemId: 'elec_led_batten',
       mountPlane: 'ceiling',
+      mcbId: 'el-mcb-main-1',
+      switchId: 'el-switch-main-1',
       name: 'Lampu Utama Ruang Keluarga',
       levelId: 'L1',
       position: [0, Number((H - 0.16).toFixed(3)), 0],
@@ -713,6 +762,7 @@ export const useBimStore = create((set, get) => ({
   showLevelManagerModal: false,
   editingPropertyId: null,
   showRoomLabels: true,
+  showElectricityLabels: true,
 
   // v22.0 Multi-Story 3D & 2D Floor Isolation / Underlay
   levelViewMode3D: 'all', // 'all' | 'isolate' | 'cutAbove'
@@ -1263,6 +1313,7 @@ export const useBimStore = create((set, get) => ({
     buildingLength = 8,
     buildingWidth = 6,
     wallHeight = 3.5,
+    siteConfig = null,
     terrainType = 'empty_dark',
     renderQualityMode = 'standard',
   }) => {
@@ -1293,6 +1344,7 @@ export const useBimStore = create((set, get) => ({
       buildingLength: safeL,
       buildingWidth: safeW,
       wallHeight: safeH,
+      siteConfig: siteConfig && typeof siteConfig === 'object' ? siteConfig : null,
       budgetInjections: [],
       initialized: true,
     };
@@ -2365,11 +2417,13 @@ export const useBimStore = create((set, get) => ({
       if (item) startPositions[id] = [...item.position];
     }
 
+    const isFreeDrag = !['wall', 'glassWall', 'curvedWall', 'roof', 'sengRoof'].includes(target.type);
     set({
       draggingWall: {
         id: elId,
         ids: lockedIds,
         type: target.type,
+        isFreeDrag,
         name: lockedIds.length > 1 ? `${lockedIds.length} Elemen Terpilih` : target.name,
         startPointerX: pointerPoint.x,
         startPointerZ: pointerPoint.z,
@@ -2379,16 +2433,27 @@ export const useBimStore = create((set, get) => ({
       statusMessage:
         lockedIds.length > 1
           ? `Menggeser ${lockedIds.length} objek terpilih... Lepas mouse untuk menempatkan.`
+          : isFreeDrag
+          ? `Menggeser bebas "${target.name}" (otomatis rata sejajar saat dekat kolom/dinding lain • tahan Shift untuk kunci lurus).`
           : `Menggeser "${target.name}"... Lepas mouse untuk menempatkan.`,
     });
   },
 
-  updateWallDrag: (pointerPoint, snapStep = 0.25) => {
+  updateWallDrag: (pointerPoint, snapStep = 0.25, forceOrtho = false) => {
     const { draggingWall, elements, levels, orthoLock } = get();
     if (!draggingWall || !pointerPoint) return;
 
     const rawTargetX = draggingWall.startPos[0] + (pointerPoint.x - draggingWall.startPointerX);
     const rawTargetZ = draggingWall.startPos[2] + (pointerPoint.z - draggingWall.startPointerZ);
+
+    // Free-standing elements (columns, foundations, families, furniture, GLB, etc.) move freely in X/Z
+    // and magnetically auto-align whenever approaching another element's X or Z axis.
+    // Hold Shift (forceOrtho=true) to temporarily lock to straight 0°/90° lines.
+    const isFreeDrag = Boolean(
+      draggingWall.isFreeDrag || !['wall', 'glassWall', 'curvedWall', 'roof', 'sengRoof'].includes(draggingWall.type)
+    );
+    const orthoEnabled = isFreeDrag ? Boolean(forceOrtho) : Boolean(orthoLock);
+    const effectiveGridStep = isFreeDrag ? (forceOrtho ? snapStep : 0.05) : snapStep;
 
     const aligned = applyOrthoAndAlignPoint(
       { x: rawTargetX, z: rawTargetZ },
@@ -2396,14 +2461,41 @@ export const useBimStore = create((set, get) => ({
       elements,
       draggingWall.ids || [draggingWall.id],
       {
-        orthoEnabled: Boolean(orthoLock),
-        alignThreshold: 0.4,
-        gridStep: snapStep,
+        orthoEnabled,
+        alignThreshold: isFreeDrag ? 0.32 : 0.4,
+        gridStep: effectiveGridStep,
       }
     );
 
     const deltaX = aligned.x - draggingWall.startPos[0];
     const deltaZ = aligned.z - draggingWall.startPos[2];
+
+    // Live distance readout to nearest neighboring column/wall while freely dragging
+    const guidesWithDist = [...(aligned.guides || [])];
+    if (isFreeDrag) {
+      const dragIds = new Set(draggingWall.ids || [draggingWall.id]);
+      let bestDist = Infinity;
+      let nearest = null;
+      for (const other of elements) {
+        if (dragIds.has(other.id) || other.hostId) continue;
+        if (!['column', 'wall', 'foundation'].includes(other.type)) continue;
+        const d = Math.hypot(other.position[0] - aligned.x, other.position[2] - aligned.z);
+        if (d > 0.05 && d < 12 && d < bestDist) {
+          bestDist = d;
+          nearest = other;
+        }
+      }
+      if (nearest) {
+        guidesWithDist.push({
+          type: 'distance',
+          x1: aligned.x,
+          z1: aligned.z,
+          x2: nearest.position[0],
+          z2: nearest.position[2],
+          label: `${bestDist.toFixed(2)} m`,
+        });
+      }
+    }
 
     const movedElements = elements.map((el) => {
       const basePos = draggingWall.startPositions[el.id];
@@ -2423,7 +2515,7 @@ export const useBimStore = create((set, get) => ({
       return candidate;
     });
 
-    set({ elements: enforceRoofsAboveWalls(movedElements, levels), alignGuides: aligned.guides || [] });
+    set({ elements: enforceRoofsAboveWalls(movedElements, levels), alignGuides: guidesWithDist });
   },
 
   endWallDrag: () => {
@@ -3060,14 +3152,37 @@ export const useBimStore = create((set, get) => ({
       showRoomLabels: !s.showRoomLabels,
       statusMessage: !s.showRoomLabels ? 'Label Ruang Utama ditampilkan.' : 'Label Ruang Utama disembunyikan.',
     })),
-  openPropertyStudio: (familyId = null) =>
+
+  toggleElectricityLabels: () =>
+    set((s) => ({
+      showElectricityLabels: !s.showElectricityLabels,
+      statusMessage: !s.showElectricityLabels
+        ? 'Label Listrik / MCB ditampilkan.'
+        : 'Label Listrik / MCB disembunyikan.',
+    })),
+  openPropertyStudio: (familyId = null) => {
+    const fam = familyId ? get().families.find((f) => f.id === familyId) : null;
+    const qs = new URLSearchParams();
+    if (fam) {
+      qs.set('familyId', fam.id);
+      if (fam.name) qs.set('name', fam.name);
+      if (fam.scope) qs.set('scope', fam.scope);
+      if (fam.category) qs.set('subcategory', fam.category);
+      if (Number(fam.pricePerUnit) > 0) qs.set('price', String(Math.round(Number(fam.pricePerUnit))));
+    }
+    const url = `/studio/index.html${qs.toString() ? `?${qs.toString()}` : ''}`;
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      // ignore popup blocker
+    }
     set({
       editingPropertyId: familyId,
-      viewMode: 'prop',
-      statusMessage: familyId
-        ? 'Membuka Property Custom di Editor Prop 3D/2D...'
-        : 'Membuka Editor Property Custom (Kanvas Kosong Split 3D + 2D).',
-    }),
+      statusMessage: fam
+        ? `Membuka "${fam.name}" di tab PR4Y Prop Studio mandiri (/studio/index.html)...`
+        : 'Membuka PR4Y Prop Studio mandiri di tab baru (/studio/index.html)...',
+    });
+  },
 
   // --- v22.0 ENVIRONMENT TERRAIN & SUN CYCLE CONTROLS ---
   setTerrainType: (terrainType) => {
@@ -3958,7 +4073,7 @@ export const useBimStore = create((set, get) => ({
     const { activeElectricityItem, levels, activeLevel, elements, _commitElements } = get();
     const meta = getElectricityMeta(activeElectricityItem);
     const snap = computeCeilingSurfaceSnap(worldPoint, ceiling, meta.defaultDimensions, levels, activeLevel);
-    const id = `el-elec-${Date.now().toString().slice(-4)}`;
+    const id = `el-elec-${Date.now().toString(36)}`;
     const newEl = {
       id,
       type: 'electricity',
@@ -3975,10 +4090,122 @@ export const useBimStore = create((set, get) => ({
       material: 'pvcPipe',
       hostId: null,
     };
-    _commitElements([...elements, newEl], `Tempel ${meta.shortName} di Plafon`, {
+
+    let nextElements = [...elements];
+    let autoNote = '';
+    if (meta.watts > 0) {
+      const auto = buildAutoMcbAndSwitchForLamp({ lampEl: newEl, existingElements: elements, levels });
+      newEl.mcbId = auto.mcbId;
+      newEl.switchId = auto.switchId;
+      nextElements = nextElements.map((el) => auto.updatedElementsMap.get(el.id) || el);
+      nextElements.push(...auto.addedElements, newEl);
+      autoNote = auto.addedMcb
+        ? ' + otomatis 1 MCB Utama & 1 Saklar'
+        : auto.addedSwitch
+        ? ' + terhubung MCB Utama & 1 Saklar baru'
+        : ` + terhubung MCB Utama & Saklar Seri (${auto.switchGangs} Tombol)`;
+    } else {
+      nextElements.push(newEl);
+    }
+
+    // Auto-exit electricity placement mode so clicking another object selects/edits it instead of stacking!
+    _commitElements(nextElements, `Tempel ${meta.shortName} di Plafon`, {
+      activeTool: 'select',
       selectedId: id,
       selectedIds: [id],
-      statusMessage: `⚡ ${meta.name} terpasang rata di bawah Plafon (kabel tersembunyi di atas plafon — cek X-Ray untuk inspeksi jalur)!`,
+      statusMessage: `⚡ ${meta.name} terpasang${autoNote}! Klik objek lain untuk memilih/mengedit.`,
+    });
+  },
+
+  addSeparateSwitchForLamp: (lampId) => {
+    const { elements, levels, _commitElements } = get();
+    const lamp = elements.find((e) => e.id === lampId && e.type === 'electricity');
+    if (!lamp) return;
+    const auto = buildAutoMcbAndSwitchForLamp({
+      lampEl: lamp,
+      existingElements: elements,
+      levels,
+      createNewSwitch: true,
+    });
+    const nextElements = elements
+      .map((el) =>
+        el.id === lamp.id
+          ? { ...el, mcbId: auto.mcbId, switchId: auto.switchId }
+          : auto.updatedElementsMap.get(el.id) || el
+      )
+      .concat(auto.addedElements);
+    _commitElements(nextElements, 'Tambah Saklar Terpisah', {
+      selectedId: auto.switchId,
+      selectedIds: [auto.switchId],
+      statusMessage: '⚡ Saklar baru (1 Tombol) ditambahkan & terhubung ke MCB Utama + kabel otomatis!',
+    });
+  },
+
+  addConnectedPipeBranch: (pipeId, branchItemId = 'pvc_tee') => {
+    const { elements, _commitElements } = get();
+    const parent = elements.find((e) => e.id === pipeId && e.type === 'pvcPipe');
+    if (!parent) return;
+    const pMeta = getPvcPipeMeta(parent.mepItemId);
+    const bMeta = getPvcPipeMeta(branchItemId);
+    const rotY = Number(parent.rotation?.[1]) || 0;
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    const [pw, ph] = parent.dimensions || [1.6, 0.05, 0.055];
+
+    // Calculate branch position cleanly at the end or midpoint of the parent pipe
+    let bx = parent.position[0];
+    let by = parent.position[1];
+    let bz = parent.position[2];
+    let bRotY = rotY;
+    const isPipeExtension = branchItemId === 'pvc_pipe_clean' || branchItemId === 'pvc_pipe_waste';
+    if (isPipeExtension) {
+      const len = pMeta.isVertical ? ph : pw;
+      if (pMeta.isVertical) {
+        by = parent.position[1] + ph / 2 + (bMeta.defaultDimensions[1] || 1.6) / 2;
+      } else {
+        const shift = len / 2 + (bMeta.defaultDimensions[0] || 1.6) / 2;
+        bx += cosR * shift;
+        bz -= sinR * shift;
+      }
+    } else if (branchItemId === 'pvc_elbow_90') {
+      const shift = (pMeta.isVertical ? 0 : pw / 2);
+      bx += cosR * shift;
+      bz -= sinR * shift;
+      by += pMeta.isVertical ? ph / 2 : 0;
+      bRotY = rotY + Math.PI / 2;
+    }
+
+    const newId = `el-pvc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`;
+    const newBranch = {
+      id: newId,
+      type: 'pvcPipe',
+      mepItemId: bMeta.id,
+      pipeFitting: branchItemId === 'pvc_tee' || branchItemId === 'pvc_elbow_90' ? branchItemId.replace('pvc_', '') : 'straight',
+      parentPipeId: parent.id,
+      name: `${bMeta.shortName} (${elements.filter((e) => e.type === 'pvcPipe').length + 1})`,
+      levelId: parent.levelId,
+      hostWallId: parent.hostWallId || null,
+      position: [Number(bx.toFixed(3)), Number(by.toFixed(3)), Number(bz.toFixed(3))],
+      dimensions: [...bMeta.defaultDimensions],
+      rotation: [0, Number(bRotY.toFixed(6)), 0],
+      material: 'pvcPipe',
+      hostId: null,
+    };
+
+    const nextElements = elements
+      .map((el) => {
+        if (el.id !== parent.id) return el;
+        if (branchItemId === 'pvc_tee') return { ...el, pipeFitting: 'tee' };
+        if (branchItemId === 'pvc_elbow_90') return { ...el, pipeFitting: 'elbow_90' };
+        return el;
+      })
+      .concat(newBranch);
+
+    const fm = getPipeFittingMeta(newBranch.pipeFitting);
+    _commitElements(nextElements, `Tambah ${bMeta.shortName} pada ${parent.name}`, {
+      selectedId: newId,
+      selectedIds: [newId],
+      statusMessage: `🔧 ${bMeta.name}${fm.id !== 'straight' ? ` (${fm.label})` : ''} tersambung ke "${parent.name}" — RAB otomatis diperbarui!`,
     });
   },
 
@@ -4317,16 +4544,17 @@ export const useBimStore = create((set, get) => ({
       return;
     }
 
-    // 2. PASANG ELECTRICITY (NEON, LED, MCB, SAKLAR, STOP KONTAK, T-DUS) TEMPEL TEMBOK + AUTO-KABEL!
+    // 2. PASANG ELECTRICITY (NEON, LED, MCB, SAKLAR, STOP KONTAK, T-DUS) TEMPEL TEMBOK + AUTO-MCB/SAKLAR/KABEL!
     if (activeTool === 'electricity') {
       const meta = getElectricityMeta(activeElectricityItem);
       const snap = computeWallSurfaceSnap(worldPoint, wall, meta.defaultDimensions, levels, null);
       if (!snap) return;
-      const id = `el-elec-${Date.now().toString().slice(-4)}`;
+      const id = `el-elec-${Date.now().toString(36)}`;
       const newEl = {
         id,
         type: 'electricity',
         mepItemId: meta.id,
+        mountPlane: 'wall',
         name: `${meta.shortName} (${elements.filter((e) => e.type === 'electricity').length + 1})`,
         levelId: wall.levelId,
         hostWallId: wall.id,
@@ -4334,13 +4562,31 @@ export const useBimStore = create((set, get) => ({
         dimensions: [...meta.defaultDimensions],
         rotation: snap.rotation,
         watts: meta.watts,
+        switchGangs: meta.id === 'elec_switch_socket' ? 1 : undefined,
         material: 'pvcPipe',
         hostId: null,
       };
-      _commitElements([...elements, newEl], `Tempel ${meta.shortName} di ${wall.name}`, {
+      let nextElements = [...elements];
+      let autoNote = '';
+      if (meta.watts > 0) {
+        const auto = buildAutoMcbAndSwitchForLamp({ lampEl: newEl, existingElements: elements, levels });
+        newEl.mcbId = auto.mcbId;
+        newEl.switchId = auto.switchId;
+        nextElements = nextElements.map((el) => auto.updatedElementsMap.get(el.id) || el);
+        nextElements.push(...auto.addedElements, newEl);
+        autoNote = auto.addedMcb
+          ? ' + otomatis 1 MCB Utama & 1 Saklar'
+          : auto.addedSwitch
+          ? ' + MCB Utama & 1 Saklar baru'
+          : ` + MCB Utama & Saklar Seri (${auto.switchGangs} Tombol)`;
+      } else {
+        nextElements.push(newEl);
+      }
+      _commitElements(nextElements, `Tempel ${meta.shortName} di ${wall.name}`, {
+        activeTool: 'select',
         selectedId: id,
         selectedIds: [id],
-        statusMessage: `⚡ ${meta.name} menempel rata di "${wall.name}" — kabel ELECTRICITY otomatis tersambung!`,
+        statusMessage: `⚡ ${meta.name} menempel di "${wall.name}"${autoNote}! Klik objek lain untuk memilih/mengedit.`,
       });
       return;
     }
@@ -4350,13 +4596,14 @@ export const useBimStore = create((set, get) => ({
       const meta = getPvcPipeMeta(activePvcPipeItem);
       const snap = computeWallSurfaceSnap(worldPoint, wall, meta.defaultDimensions, levels, meta.isVertical ? wall.dimensions[1] / 2 : null);
       if (!snap) return;
-      const id = `el-pvc-${Date.now().toString().slice(-4)}`;
+      const id = `el-pvc-${Date.now().toString(36)}`;
       const dims = [...meta.defaultDimensions];
       if (meta.isVertical) dims[1] = Number(Math.max(0.6, wall.dimensions[1] - 0.15).toFixed(2));
       const newEl = {
         id,
         type: 'pvcPipe',
         mepItemId: meta.id,
+        pipeFitting: 'straight',
         name: `${meta.shortName} (${elements.filter((e) => e.type === 'pvcPipe').length + 1})`,
         levelId: wall.levelId,
         hostWallId: wall.id,
@@ -4367,9 +4614,10 @@ export const useBimStore = create((set, get) => ({
         hostId: null,
       };
       _commitElements([...elements, newEl], `Tempel ${meta.shortName} di ${wall.name}`, {
+        activeTool: 'select',
         selectedId: id,
         selectedIds: [id],
-        statusMessage: `🔧 ${meta.name} menempel rata pada "${wall.name}"!`,
+        statusMessage: `🔧 ${meta.name} terpasang pada "${wall.name}"! Atur panjang / sambungan T di panel kanan.`,
       });
     }
   },
@@ -5663,6 +5911,47 @@ export const useBimStore = create((set, get) => ({
   },
 
   // === PER-ELEMENT VISIBILITY (KLIK 2x SEGMEN AKTIF) ===
+  dollhouseMode: false,
+
+  toggleDollhouseMode: () => {
+    const state = get();
+    const nextMode = !state.dollhouseMode;
+    const nextHidden = { ...(state.hiddenSegments || {}) };
+    if (nextMode) {
+      nextHidden.roof = true;
+      nextHidden.sengRoof = true;
+      nextHidden.ceiling = true;
+    } else {
+      delete nextHidden.roof;
+      delete nextHidden.sengRoof;
+      delete nextHidden.ceiling;
+    }
+    set({
+      dollhouseMode: nextMode,
+      hiddenSegments: nextHidden,
+      statusMessage: nextMode
+        ? 'Mode Dollhouse Cutaway aktif — atap & plafon disembunyikan agar tata ruang & furnitur terlihat jelas.'
+        : 'Mode Dollhouse dimatikan — atap & plafon ditampilkan kembali.',
+    });
+  },
+
+  toggleElementLock: (elementId) => {
+    const state = get();
+    let nextLocked = false;
+    const nextElements = state.elements.map((el) => {
+      if (el.id !== elementId) return el;
+      nextLocked = !el.locked;
+      return { ...el, locked: nextLocked };
+    });
+    set({
+      elements: nextElements,
+      statusMessage: nextLocked
+        ? 'Elemen dikunci (Anchor) — AI tidak boleh mengubah atau menghapus elemen ini.'
+        : 'Kunci elemen dibuka.',
+    });
+    saveProjectAutoBackup(get());
+  },
+
   toggleElementVisibility: (elementId) => {
     const state = get();
     state.setElementVisibility(elementId, Boolean(state.hiddenElementIds[elementId]));

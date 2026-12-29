@@ -18,6 +18,7 @@ import {
 import { useBimStore } from '../store/useBimStore';
 import { checkWebGpuSupport, probeEnterprisePackage } from './bridgeProtocol';
 import {
+  LOCAL_DEV_UNLOCK_ALL,
   verifyEnterpriseLicense,
   saveVerifiedLicenseRecord,
   clearSavedLicenseRecord,
@@ -73,8 +74,28 @@ export default function EnterpriseWarningModal() {
 
   if (!open) return null;
 
-  const isLicensed = Boolean(verifiedState?.valid && verifiedState?.entitlements?.enterpriseActive);
-  const activeLic = isLicensed ? verifiedState.license : null;
+  const isLicensed = Boolean(
+    LOCAL_DEV_UNLOCK_ALL || (verifiedState?.valid && verifiedState?.entitlements?.enterpriseActive)
+  );
+  const isRealEntLicensed = Boolean(verifiedState?.valid && verifiedState?.entitlements?.enterpriseActive);
+  const isProWebLicensed = Boolean(
+    !LOCAL_DEV_UNLOCK_ALL &&
+      verifiedState?.valid &&
+      !verifiedState?.entitlements?.enterpriseActive &&
+      verifiedState?.entitlements?.proActive
+  );
+  const activeLic = isRealEntLicensed
+    ? verifiedState.license
+    : LOCAL_DEV_UNLOCK_ALL
+    ? {
+        companyName: 'Local Testing Mode',
+        licenseId: 'DEV-LOCAL-OPEN',
+        edition: 'Enterprise Studio (Uji Lokal)',
+        welcomeMessage: 'Lisensi Enterprise sementara dibuka untuk pengujian lokal. Kode lisensi tetap aman dan dapat diaktifkan kembali kapan saja.',
+        enterpriseExpiresAt: null,
+      }
+    : null;
+  const proWebLic = isProWebLicensed ? verifiedState.license : null;
   const ent = verifiedState?.entitlements || null;
   const canLaunchStandalone = Boolean(isLicensed && pkgInfo?.viewerHtmlFound);
 
@@ -224,14 +245,18 @@ export default function EnterpriseWarningModal() {
                 <div className="rounded-lg bg-slate-950/60 px-2.5 py-1.5">
                   <span className="text-slate-400 block text-[9.5px]">Enterprise Studio</span>
                   <strong className="text-emerald-300">
-                    Aktif ({activeLic.enterpriseExpiresAt ? `s/d ${formatDateId(activeLic.enterpriseExpiresAt)}` : 'Permanen'})
+                    {LOCAL_DEV_UNLOCK_ALL && !isRealEntLicensed
+                      ? 'Terbuka (Uji Lokal)'
+                      : `Aktif (${activeLic.enterpriseExpiresAt ? `s/d ${formatDateId(activeLic.enterpriseExpiresAt)}` : 'Permanen'})`}
                   </strong>
                 </div>
                 <div className="rounded-lg bg-slate-950/60 px-2.5 py-1.5">
                   <span className="text-slate-400 block text-[9.5px]">
-                    Offline AI ({ent?.offlineAiPlan === 'subscription' ? 'Langganan' : 'Trial 30 Hari'})
+                    Offline AI ({ent?.offlineAiPlan === 'subscription' ? 'Langganan' : LOCAL_DEV_UNLOCK_ALL && !isRealEntLicensed ? 'Uji Lokal' : 'Trial 30 Hari'})
                   </span>
-                  {ent?.clockTampered ? (
+                  {LOCAL_DEV_UNLOCK_ALL && !isRealEntLicensed ? (
+                    <strong className="text-cyan-300">Aktif • Tanpa kunci lokal</strong>
+                  ) : ent?.clockTampered ? (
                     <strong className="text-rose-300">Perlu sinkronisasi (jam mundur)</strong>
                   ) : ent?.offlineAiActive ? (
                     <strong className="text-cyan-300">
@@ -245,6 +270,19 @@ export default function EnterpriseWarningModal() {
             </div>
           ) : (
             <div className="p-3 rounded-xl bg-slate-950/85 border border-violet-500/40 space-y-2.5">
+              {isProWebLicensed && proWebLic && (
+                <div className="rounded-lg bg-sky-950/50 border border-sky-400/45 px-2.5 py-2 text-[10.5px] text-sky-100 flex items-start gap-2">
+                  <CheckCircle2 size={14} className="text-sky-300 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold text-sky-200">
+                      Lisensi Pro Website Aktif ({proWebLic.licenseId})
+                    </div>
+                    <div className="text-sky-200/85">
+                      {proWebLic.companyName} — Fitur Pro, update model 3D online, model konstruksi, &amp; video unlimited aktif. Masukkan lisensi <strong>Enterprise</strong> di bawah untuk membuka WebGPU Studio.
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[11px] font-bold text-violet-200 flex items-center gap-1.5">
                   <KeyRound size={13} className="text-amber-300" /> Masukkan Lisensi Enterprise

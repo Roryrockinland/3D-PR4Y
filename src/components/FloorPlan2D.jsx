@@ -13,6 +13,7 @@ import { getWallFootprintLocal2D } from '../engine/wallGeometry';
 import { isGlassWall, getGlassWallParams } from '../engine/glassWallGeometry';
 import { getStairwellCutoutsForSlab } from '../engine/stairwellEngine';
 import { getElementLocalCorners, isPolygonElement, isLinearElement, isBoxResizeElement } from '../engine/elementHandles';
+import { buildRoadStrips } from '../engine/siteLandEngine';
 
 const SCALE = 42;
 
@@ -41,12 +42,14 @@ export default function FloorPlan2D() {
   const aiBuildPlacedIds = useAiBuildStore((s) => s.placedIds);
   const traceUnderlay = useV36SuiteStore((s) => s.traceUnderlay);
   const families = useBimStore((s) => s.families);
+  const budgetConfig = useBimStore((s) => s.budgetConfig);
   const clashes = useBimStore((s) => s.clashes);
   const levels = useBimStore((s) => s.levels);
   const activeLevel = useBimStore((s) => s.activeLevel);
   const activeTool = useBimStore((s) => s.activeTool);
   const viewMode = useBimStore((s) => s.viewMode);
   const hiddenSegments = useBimStore((s) => s.hiddenSegments);
+  const showRoomLabels = useBimStore((s) => s.showRoomLabels);
   const hiddenElementIds = useBimStore((s) => s.hiddenElementIds || {});
   const measurements = useBimStore((s) => s.measurements);
   const measureDraftStart = useBimStore((s) => s.measureDraftStart);
@@ -102,7 +105,40 @@ export default function FloorPlan2D() {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [panDrag, setPanDrag] = useState(null);
-  const [showClassicLegend, setShowClassicLegend] = useState(true); // { startClientX, startClientY, origX, origY }
+  const [showClassicLegend, setShowClassicLegend] = useState(true);
+  const [gridPrefs, setGridPrefs] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pr4y_2d_grid_prefs_v1') || 'null');
+      if (saved && typeof saved === 'object') {
+        return {
+          visible: saved.visible !== false,
+          sizeM: Math.max(0.1, Math.min(20, Number(saved.sizeM) || 1)),
+          minorColor: saved.minorColor || '#2f4666',
+          majorColor: saved.majorColor || '#5c82b0',
+          opacity: Math.max(0.15, Math.min(1, Number(saved.opacity) || 0.85)),
+          preset: saved.preset || 'bright',
+        };
+      }
+    } catch {
+      // ignore storage error
+    }
+    return {
+      visible: true,
+      sizeM: 1,
+      minorColor: '#2f4666',
+      majorColor: '#5c82b0',
+      opacity: 0.85,
+      preset: 'bright',
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('pr4y_2d_grid_prefs_v1', JSON.stringify(gridPrefs));
+    } catch {
+      // ignore storage error
+    }
+  }, [gridPrefs]);
   const [cursorWorld, setCursorWorld] = useState({ x: 0, z: 0 });
   const svgRef = useRef(null);
 
@@ -198,7 +234,7 @@ export default function FloorPlan2D() {
       return;
     }
     if (draggingWall) {
-      updateWallDrag(pt, e.shiftKey ? 0.1 : 0.25);
+      updateWallDrag(pt, e.shiftKey ? 0.1 : 0.25, e.shiftKey);
       return;
     }
     if (activeTool === 'wall' || activeTool === 'glassWall') {
@@ -1210,16 +1246,133 @@ export default function FloorPlan2D() {
           <span className="text-slate-400">{showClassicLegend ? '−' : '+'}</span>
         </button>
         {showClassicLegend && (
-          <div className="px-2.5 pb-2 pt-1 border-t border-slate-800 grid grid-cols-3 gap-x-2 gap-y-1 font-mono">
-            {CLASSIC_2D_LEGEND.map((item) => (
-              <div key={item.label} className="flex items-center gap-1 text-slate-200 truncate">
-                <span
-                  className="w-2.5 h-2.5 rounded-[2px] border border-white/40 shrink-0"
-                  style={{ backgroundColor: item.color }}
-                />
-                <span className="truncate">{item.label}</span>
+          <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-800 space-y-2">
+            <div className="grid grid-cols-3 gap-x-2 gap-y-1 font-mono">
+              {CLASSIC_2D_LEGEND.map((item) => (
+                <div key={item.label} className="flex items-center gap-1 text-slate-200 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px] border border-white/40 shrink-0"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Pengaturan Ukuran Grid & Kecerahan / Warna Grid 2D (ramah mata & layar gelap) */}
+            <div className="pt-2 border-t border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-bold text-cyan-300 text-[9.5px] uppercase">
+                  Grid 2D ({gridPrefs.sizeM}m)
+                </span>
+                <label className="flex items-center gap-1 text-[9.5px] text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={gridPrefs.visible}
+                    onChange={(e) => setGridPrefs((p) => ({ ...p, visible: e.target.checked }))}
+                    className="accent-cyan-400"
+                  />
+                  <span>Tampil</span>
+                </label>
               </div>
-            ))}
+
+              <div className="flex items-center gap-1">
+                {[0.25, 0.5, 1, 2, 5].map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setGridPrefs((p) => ({ ...p, sizeM: sz }))}
+                    className={`flex-1 py-0.5 rounded border text-[9px] font-mono transition ${
+                      Math.abs(gridPrefs.sizeM - sz) < 0.01
+                        ? 'bg-cyan-600 border-cyan-300 text-white font-bold'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-cyan-500/60'
+                    }`}
+                  >
+                    {sz}m
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={0.1}
+                  max={20}
+                  step={0.1}
+                  value={gridPrefs.sizeM}
+                  onChange={(e) =>
+                    setGridPrefs((p) => ({
+                      ...p,
+                      sizeM: Math.max(0.1, Math.min(20, Number(e.target.value) || 1)),
+                    }))
+                  }
+                  className="w-12 px-1 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-[9.5px] text-cyan-200"
+                  title="Ukuran grid custom (meter)"
+                />
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { id: 'standard', label: 'Normal', minor: '#1e2f48', major: '#3b5678', opacity: 0.72 },
+                  { id: 'bright', label: 'Terang', minor: '#2f4666', major: '#5c82b0', opacity: 0.85 },
+                  { id: 'high', label: 'Kontras', minor: '#4fa3c7', major: '#a5f3fc', opacity: 0.9 },
+                  { id: 'amber', label: 'Kuning', minor: '#7a6328', major: '#fbbf24', opacity: 0.88 },
+                ].map((pr) => (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() =>
+                      setGridPrefs((p) => ({
+                        ...p,
+                        preset: pr.id,
+                        minorColor: pr.minor,
+                        majorColor: pr.major,
+                        opacity: pr.opacity,
+                        visible: true,
+                      }))
+                    }
+                    className={`py-0.5 px-1 rounded border text-[9px] font-bold transition ${
+                      gridPrefs.preset === pr.id
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {pr.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label className="flex items-center gap-1 text-[9px] text-slate-300 shrink-0" title="Warna garis grid utama">
+                  <span>Warna</span>
+                  <input
+                    type="color"
+                    value={gridPrefs.majorColor}
+                    onChange={(e) => {
+                      const hex = e.target.value;
+                      setGridPrefs((p) => ({
+                        ...p,
+                        preset: 'custom',
+                        majorColor: hex,
+                        minorColor: hex,
+                        visible: true,
+                      }));
+                    }}
+                    className="w-5 h-4 rounded border border-slate-600 bg-transparent cursor-pointer"
+                  />
+                </label>
+                <input
+                  type="range"
+                  min={0.15}
+                  max={1}
+                  step={0.05}
+                  value={gridPrefs.opacity}
+                  onChange={(e) => setGridPrefs((p) => ({ ...p, opacity: Number(e.target.value), visible: true }))}
+                  className="flex-1 accent-cyan-400"
+                  title="Kecerahan / transparansi garis grid"
+                />
+                <span className="font-mono text-[9px] text-slate-200 w-7 text-right">
+                  {Math.round(gridPrefs.opacity * 100)}%
+                </span>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1288,21 +1441,37 @@ export default function FloorPlan2D() {
         onMouseLeave={handleSvgMouseUp}
       >
         <defs>
-          <pattern id="cadGridMinor" width={SCALE * zoom} height={SCALE * zoom} patternUnits="userSpaceOnUse">
+          <pattern
+            id="cadGridMinor"
+            width={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1)}
+            height={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1)}
+            patternUnits="userSpaceOnUse"
+          >
             <path
-              d={`M ${SCALE * zoom} 0 L 0 0 0 ${SCALE * zoom}`}
+              d={`M ${SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1)} 0 L 0 0 0 ${SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1)}`}
               fill="none"
-              stroke="#131e30"
-              strokeWidth="0.9"
+              stroke={gridPrefs.minorColor}
+              strokeOpacity={gridPrefs.preset === 'custom' ? gridPrefs.opacity * 0.45 : gridPrefs.opacity * 0.72}
+              strokeWidth={gridPrefs.preset === 'high' ? 1.0 : 0.9}
             />
           </pattern>
-          <pattern id="cadGrid" width={SCALE * zoom * 5} height={SCALE * zoom * 5} patternUnits="userSpaceOnUse">
-            <rect width={SCALE * zoom * 5} height={SCALE * zoom * 5} fill="url(#cadGridMinor)" />
+          <pattern
+            id="cadGrid"
+            width={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)}
+            height={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)}
+            patternUnits="userSpaceOnUse"
+          >
+            <rect
+              width={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)}
+              height={SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)}
+              fill="url(#cadGridMinor)"
+            />
             <path
-              d={`M ${SCALE * zoom * 5} 0 L 0 0 0 ${SCALE * zoom * 5}`}
+              d={`M ${SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)} 0 L 0 0 0 ${SCALE * zoom * Math.max(0.1, Number(gridPrefs.sizeM) || 1) * (gridPrefs.sizeM === 0.25 ? 4 : 5)}`}
               fill="none"
-              stroke="#24344d"
-              strokeWidth="1.25"
+              stroke={gridPrefs.majorColor}
+              strokeOpacity={gridPrefs.opacity}
+              strokeWidth={gridPrefs.preset === 'high' || gridPrefs.preset === 'amber' ? 1.6 : 1.35}
             />
           </pattern>
           <pattern id="classicWallHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -1314,9 +1483,63 @@ export default function FloorPlan2D() {
             <path d="M 16 0 L 0 0 0 16" fill="none" stroke="#3b82f6" strokeOpacity="0.28" strokeWidth="0.7" />
           </pattern>
         </defs>
-        <rect width="100%" height="100%" fill="url(#cadGrid)" />
+        {gridPrefs.visible && <rect width="100%" height="100%" fill="url(#cadGrid)" />}
 
         <g transform={`translate(${(svgRef.current?.clientWidth || 700) / 2 + pan.x}, ${(svgRef.current?.clientHeight || 500) / 2 + pan.y}) scale(${zoom})`}>
+          {/* Saved Land Boundary & Adjacent Road Strips (from New Project Blueprint) */}
+          {budgetConfig?.siteConfig?.showInViewport !== false &&
+            Array.isArray(budgetConfig?.siteConfig?.points) &&
+            budgetConfig.siteConfig.points.length >= 3 && (() => {
+              const sc = budgetConfig.siteConfig;
+              const polyPts = sc.points.map((p) => `${(p.x * SCALE).toFixed(1)},${(p.z * SCALE).toFixed(1)}`).join(' ');
+              const roads = buildRoadStrips(sc);
+              return (
+                <g pointerEvents="none" opacity="0.9">
+                  {roads.map((r) => {
+                    const rx = (r.x - r.w / 2) * SCALE;
+                    const ry = (r.z - r.d / 2) * SCALE;
+                    const rw = r.w * SCALE;
+                    const rd = r.d * SCALE;
+                    const isH = r.orientation === 'h';
+                    return (
+                      <g key={`site-road-${r.id}`}>
+                        <rect x={rx} y={ry} width={rw} height={rd} fill="#1e293b" fillOpacity="0.65" stroke="#64748b" strokeWidth="1.2" />
+                        <line
+                          x1={isH ? rx + 8 : rx + rw / 2}
+                          y1={isH ? ry + rd / 2 : ry + 8}
+                          x2={isH ? rx + rw - 8 : rx + rw / 2}
+                          y2={isH ? ry + rd / 2 : ry + rd - 8}
+                          stroke="#fbbf24"
+                          strokeWidth="1.6"
+                          strokeDasharray="12 10"
+                          opacity="0.7"
+                        />
+                        <text
+                          x={rx + rw / 2}
+                          y={ry + rd / 2 + 4}
+                          textAnchor="middle"
+                          fill="#fde68a"
+                          fontSize="11"
+                          fontFamily="monospace"
+                          fontWeight="bold"
+                          transform={!isH ? `rotate(-90 ${rx + rw / 2} ${ry + rd / 2})` : undefined}
+                        >
+                          {r.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <polygon
+                    points={polyPts}
+                    fill="#10b981"
+                    fillOpacity="0.06"
+                    stroke="#34d399"
+                    strokeWidth="2.2"
+                    strokeDasharray="10 6"
+                  />
+                </g>
+              );
+            })()}
           {traceUnderlay.enabled && traceUnderlay.imageUrl && (
             <image
               href={traceUnderlay.imageUrl}
@@ -1348,7 +1571,7 @@ export default function FloorPlan2D() {
             </g>
           ))}
 
-          {levelElements.filter((e) => e.type === 'floor' || e.type === 'foundation' || e.type === 'room').map(renderElement2D)}
+          {levelElements.filter((e) => e.type === 'floor' || e.type === 'foundation' || (e.type === 'room' && (showRoomLabels || e.showAsRealSlab))).map(renderElement2D)}
           {levelElements.filter((e) => e.type !== 'floor' && e.type !== 'foundation' && e.type !== 'room' && e.type !== 'roof').map(renderElement2D)}
           {levelElements.filter((e) => e.type === 'roof').map(renderElement2D)}
 
@@ -1509,19 +1732,31 @@ export default function FloorPlan2D() {
             );
           })()}
 
-          {/* v13.0: Live 2D Alignment & Ortho Straightening Guide Lines */}
+          {/* v13.0: Live 2D Alignment, Ortho & Distance Readout Guide Lines */}
           {alignGuides.map((g, idx) => (
-            <line
-              key={`ag2d-${idx}`}
-              x1={g.x1 * SCALE}
-              y1={g.z1 * SCALE}
-              x2={g.x2 * SCALE}
-              y2={g.z2 * SCALE}
-              stroke={g.type === 'ortho' ? '#fbbf24' : '#22d3ee'}
-              strokeWidth={1.8}
-              strokeDasharray="6 4"
-              pointerEvents="none"
-            />
+            <g key={`ag2d-${idx}`} pointerEvents="none">
+              <line
+                x1={g.x1 * SCALE}
+                y1={g.z1 * SCALE}
+                x2={g.x2 * SCALE}
+                y2={g.z2 * SCALE}
+                stroke={g.type === 'ortho' ? '#fbbf24' : g.type === 'distance' ? '#a78bfa' : '#22d3ee'}
+                strokeWidth={g.type === 'distance' ? 1.4 : 1.8}
+                strokeDasharray={g.type === 'distance' ? '3 3' : '6 4'}
+              />
+              {g.type === 'distance' && g.label && (
+                <text
+                  x={((g.x1 + g.x2) / 2) * SCALE}
+                  y={((g.z1 + g.z2) / 2) * SCALE - 6}
+                  textAnchor="middle"
+                  fill="#ede9fe"
+                  fontSize="10"
+                  fontWeight="bold"
+                >
+                  {g.label}
+                </text>
+              )}
+            </g>
           ))}
 
           {/* v32.0: Multi-Measure Distance 2D (Banyak Garis Ukur + Klik × untuk Hapus Satuan) */}

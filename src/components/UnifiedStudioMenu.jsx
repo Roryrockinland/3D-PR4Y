@@ -21,6 +21,9 @@ import {
 import { useBimStore } from '../store/useBimStore';
 import { useV36SuiteStore } from '../store/useV36SuiteStore';
 import { GRAPHICS_QUALITY_PRESETS } from './GraphicsQualitySelector';
+import { INTERIOR_STYLE_PRESETS, applyStylePresetToElements } from '../engine/interiorStylePresets';
+import { exportClientProposalPrint } from '../utils/clientProposalExporter';
+import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 
 /**
  * Menu Terpadu Header Atas (3D-PR4Y)
@@ -234,6 +237,59 @@ export default function UnifiedStudioMenu() {
               </label>
             </div>
 
+            {/* 1B. 1-KLIK TEMA ARSITEKTUR & PROPOSAL KLIEN PDF */}
+            <div className="px-2.5 py-2 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+              <div className="text-[10px] font-bold uppercase text-amber-300">
+                Tema Bangunan 1-Klik
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {INTERIOR_STYLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.subtitle}
+                    onClick={() => {
+                      const st = useBimStore.getState();
+                      const res = applyStylePresetToElements(st.elements || [], preset.id);
+                      useBimStore.setState({ elements: res.elements });
+                      st.setStatusMessage?.(`Tema "${preset.name}" diterapkan ke seluruh bangunan.`);
+                      setOpen(false);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-semibold text-slate-100 flex items-center gap-1.5"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-slate-500 shrink-0"
+                      style={{ backgroundColor: preset.swatch }}
+                    />
+                    <span className="truncate">{preset.name.replace(' (Default)', '')}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const st = useBimStore.getState();
+                  setOpen(false);
+                  const [t3d, t2d] = await Promise.all([
+                    capture3dThumbDataUrl().catch(() => ''),
+                    Promise.resolve(render2dPlanThumbDataUrl(st)).catch(() => ''),
+                  ]);
+                  exportClientProposalPrint({
+                    projectName: st.budgetConfig?.projectName || '3D-PR4Y Project',
+                    elements: st.elements || [],
+                    levels: st.levels || [],
+                    budgetConfig: st.budgetConfig,
+                    licenseInfo: st.licenseInfo,
+                    thumb3d: t3d,
+                    thumb2d: t2d,
+                  });
+                }}
+                className="w-full py-1.5 px-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-[10.5px] font-bold flex items-center justify-center gap-1.5"
+              >
+                <FileText size={12} /> Proposal Klien PDF (1-Klik + Logo &amp; RAB)
+              </button>
+            </div>
+
             {/* 2. PROYEK & TEMPLATE */}
             <div className="space-y-0.5">
               <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -256,15 +312,8 @@ export default function UnifiedStudioMenu() {
               <button onClick={() => closeAndRun(() => setCommercialModal('templateGallery', true))} className={itemClass}>
                 <Building2 size={14} className="text-cyan-400 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-bold text-cyan-200">Galeri Template Bangunan (Tipe 36 / 45 / 90 / Ruko)</div>
-                  <div className="text-[10px] text-slate-400">Muat denah 3D siap pakai &amp; hitung RAB otomatis</div>
-                </div>
-              </button>
-              <button onClick={() => closeAndRun(() => setShowTemplateModal(true))} className={itemClass}>
-                <Building2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-bold text-emerald-200">Template Rumah Lengkap + Furnitur (12 Tipe)</div>
-                  <div className="text-[10px] text-slate-400">Termasuk sofa, kitchen set, sanitair &amp; utilitas</div>
+                  <div className="font-bold text-cyan-200">Galeri Template Bangunan (Rumah / Toko / Kos / Gedung)</div>
+                  <div className="text-[10px] text-slate-400">19+ template siap pakai &amp; katalog admin — salinan bebas edit</div>
                 </div>
               </button>
               <button onClick={() => closeAndRun(() => setShowTracePanel(true))} className={itemClass}>

@@ -6,6 +6,7 @@ import { scanEnterpriseGlbSources } from './assetUpgrader';
 import { saveAngleShotToPortal } from '../utils/portalCloudSync';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 import { recordViewportVideoWebm } from '../utils/turntableVideoExporter';
+import { getEditionEntitlements } from './licenseVerifier';
 
 const PRESET_LIST = Object.values(ENTERPRISE_PRESETS);
 
@@ -87,7 +88,7 @@ export default function EnterpriseHud() {
         typeof window.__PR4Y_REQUEST_ENTERPRISE_CAPTURE__ === 'function'
           ? window.__PR4Y_REQUEST_ENTERPRISE_CAPTURE__
           : () => capture3dThumbDataUrl();
-      const isProMode = Boolean(st.licenseInfo?.signature && st.licenseInfo?.enterpriseAccess !== false);
+      const isProMode = getEditionEntitlements(st.licenseInfo).proActive;
       await recordViewportVideoWebm({
         captureDataUrlFn: captureFn,
         durationMs: 4500,

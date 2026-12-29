@@ -9,7 +9,13 @@ import { isGlassWall, computeGlassWallMetrics } from '../engine/glassWallGeometr
 import { hasWallTopRailing, getWallRailingParams } from '../engine/wallRailingGeometry';
 import { getFloorTileMeta, getFloorShapeMeta } from '../engine/floorTileStudio';
 import { getMouldingMeta, computeMouldingPathLength } from '../engine/mouldingCatalog';
-import { getElectricityMeta, getPvcPipeMeta } from '../engine/mepPropertyCatalog';
+import {
+  getElectricityMeta,
+  getPvcPipeMeta,
+  getPipeFittingMeta,
+  CABLE_PRICE_PER_M,
+  computeElementCableShareMeters,
+} from '../engine/mepPropertyCatalog';
 import { getSengRoofMeta, getRoofTrussMeta } from '../engine/sengRoofCatalog';
 import { encodePr4yProjectBase64, PR4Y_EMBED_START, PR4Y_EMBED_END } from './projectEmbedCodec';
 
@@ -54,25 +60,38 @@ export function calculateElementQuantity(element, allElements, materials, famili
 
   if (element.type === 'electricity') {
     const em = getElectricityMeta(element.mepItemId);
-    const cableEst = 42000;
+    const cableMeters = computeElementCableShareMeters(element, allElements, levels);
+    const cableCost = Math.round(cableMeters * CABLE_PRICE_PER_M);
+    const extraGangs =
+      element.mepItemId === 'elec_switch_socket'
+        ? Math.max(0, (Number(element.switchGangs) || 1) - 1)
+        : 0;
+    const gangExtraCost = extraGangs * 35000;
+    const gangLabel = extraGangs > 0 ? ` • ${extraGangs + 1} Tombol` : '';
+    const cableLabel = cableMeters > 0 ? ` (+ Kabel ${cableMeters.toFixed(2)}m')` : '';
     return {
       grossVolume: Number((w * h * d).toFixed(4)),
       netVolume: Number((w * h * d).toFixed(4)),
       deductedVolume: 0,
       area: 0,
-      length: w,
+      length: cableMeters || w,
+      cableMeters,
+      cableCost,
       unit: 'unit',
       quantity: 1,
-      unitPrice: em.pricePerUnit + cableEst,
-      totalCost: em.pricePerUnit + cableEst,
-      materialName: `ELECTRICITY • ${em.name} (+ Kabel & Klem)`,
+      unitPrice: em.pricePerUnit + gangExtraCost + cableCost,
+      totalCost: em.pricePerUnit + gangExtraCost + cableCost,
+      materialName: `ELECTRICITY • ${em.name}${gangLabel}${cableLabel}`,
     };
   }
 
   if (element.type === 'pvcPipe') {
     const pm = getPvcPipeMeta(element.mepItemId);
+    const fm = getPipeFittingMeta(element.pipeFitting || 'straight');
     const len = pm.isVertical ? h : w;
-    const cost = pm.pricePerM ? Math.round(len * pm.pricePerM + 25000) : pm.pricePerUnit;
+    const baseCost = pm.pricePerM ? Math.round(len * pm.pricePerM + 25000) : pm.pricePerUnit;
+    const totalCost = baseCost + (fm.extraCost || 0);
+    const fittingLabel = fm.id !== 'straight' ? ` + ${fm.label}` : '';
     return {
       grossVolume: Number((w * h * d).toFixed(4)),
       netVolume: Number((w * h * d).toFixed(4)),
@@ -82,8 +101,8 @@ export function calculateElementQuantity(element, allElements, materials, famili
       unit: pm.pricePerM ? "m'" : 'unit',
       quantity: pm.pricePerM ? Number(len.toFixed(2)) : 1,
       unitPrice: pm.pricePerM || pm.pricePerUnit,
-      totalCost: cost,
-      materialName: `PIPA PVC • ${pm.name}`,
+      totalCost,
+      materialName: `PIPA PVC • ${pm.name}${fittingLabel}`,
     };
   }
 

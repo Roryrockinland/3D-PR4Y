@@ -92,6 +92,7 @@ export function Electricity3DMesh({
   isWireframe,
   lightsOn,
   anyModalOpen,
+  showLabel = true,
   clippingPlanes,
 }) {
   const itemId = element.mepItemId || 'elec_neon_t8';
@@ -226,25 +227,36 @@ export function Electricity3DMesh({
         </group>
       )}
 
-      {/* 4. SAKLAR GANDA & STOP KONTAK */}
-      {itemId === 'elec_switch_socket' && (
-        <group>
-          <mesh castShadow={!isXray}>
-            <boxGeometry args={[w, h, d]} />
-            <meshStandardMaterial color={bodyCol} roughness={0.22} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
-          </mesh>
-          {/* 2 Tombol Saklar */}
-          <mesh position={[-w * 0.25, 0, d * 0.55]}>
-            <boxGeometry args={[w * 0.26, h * 0.62, 0.014]} />
-            <meshStandardMaterial color="#cbd5e1" roughness={0.26} clippingPlanes={clippingPlanes} />
-          </mesh>
-          {/* Lubang Stop Kontak Arde */}
-          <mesh position={[w * 0.22, 0, d * 0.52]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[h * 0.34, h * 0.34, 0.015, 16]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.45} clippingPlanes={clippingPlanes} />
-          </mesh>
-        </group>
-      )}
+      {/* 4. SAKLAR (1–4 TOMBOL SERI) & STOP KONTAK */}
+      {itemId === 'elec_switch_socket' && (() => {
+        const gangs = Math.max(1, Math.min(4, Number(element.switchGangs) || 1));
+        const plateW = Math.max(w, 0.12 + gangs * 0.032);
+        const btnZoneW = plateW * 0.56;
+        const btnW = Math.max(0.018, (btnZoneW / gangs) * 0.78);
+        return (
+          <group>
+            <mesh castShadow={!isXray}>
+              <boxGeometry args={[plateW, h, d]} />
+              <meshStandardMaterial color={bodyCol} roughness={0.22} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
+            </mesh>
+            {/* Dynamic 1–4 Rocker Buttons */}
+            {Array.from({ length: gangs }).map((_, idx) => {
+              const bx = -plateW * 0.44 + btnW / 2 + idx * (btnZoneW / gangs);
+              return (
+                <mesh key={`gang-${idx}`} position={[bx, 0, d * 0.56]}>
+                  <boxGeometry args={[btnW, h * 0.62, 0.014]} />
+                  <meshStandardMaterial color="#e2e8f0" roughness={0.24} clippingPlanes={clippingPlanes} />
+                </mesh>
+              );
+            })}
+            {/* Lubang Stop Kontak Arde */}
+            <mesh position={[plateW * 0.28, 0, d * 0.52]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[h * 0.32, h * 0.32, 0.015, 16]} />
+              <meshStandardMaterial color="#1e293b" roughness={0.45} clippingPlanes={clippingPlanes} />
+            </mesh>
+          </group>
+        );
+      })()}
 
       {/* 5. KOTAK SAMBUNGAN T-DUS LISTRIK */}
       {itemId === 'elec_tdus' && (
@@ -299,7 +311,7 @@ export function Electricity3DMesh({
       )}
 
       {/* Label ELECTRICITY pada Box MCB atau saat item dipilih */}
-      {!anyModalOpen && (isSelected || itemId === 'elec_mcb_box') && (
+      {!anyModalOpen && showLabel && (isSelected || itemId === 'elec_mcb_box') && (
         <Html zIndexRange={[5, 0]} position={[0, h / 2 + 0.18, d / 2 + 0.04]} center style={{ pointerEvents: 'none' }}>
           <div className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-amber-400/80 text-[9px] font-mono font-bold text-amber-300 whitespace-nowrap shadow">
             ⚡ ELECTRICITY{meta.watts > 0 ? ` • ${meta.watts}W` : itemId === 'elec_mcb_box' ? ' • MCB' : ''}
@@ -413,6 +425,41 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
           ))}
         </group>
       )}
+      {/* Inline Pipe Fitting Collar (Tee / Elbow 90° / Cross / Reducer) for extendable pipes */}
+      {(itemId === 'pvc_pipe_clean' || itemId === 'pvc_pipe_waste') &&
+        element.pipeFitting &&
+        element.pipeFitting !== 'straight' && (() => {
+          const isVert = itemId === 'pvc_pipe_waste';
+          const fit = element.pipeFitting;
+          const fitCol = isSelected ? '#7dd3fc' : '#475569';
+          const collarLen = Math.max(0.08, r * 3.8);
+          return (
+            <group name={`pipe-fitting-${fit}`}>
+              <mesh position={[isVert ? 0 : 0, 0, 0]} rotation={isVert ? [0, 0, 0] : [0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[r * 1.28, r * 1.28, collarLen, 16]} />
+                <meshStandardMaterial color={fitCol} roughness={0.32} metalness={0.14} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
+              </mesh>
+              {(fit === 'tee' || fit === 'cross') && (
+                <mesh position={[0, isVert ? 0 : -r * 1.8, isVert ? r * 1.8 : 0]} rotation={isVert ? [Math.PI / 2, 0, 0] : [0, 0, 0]}>
+                  <cylinderGeometry args={[r * 1.12, r * 1.12, collarLen * 0.9, 16]} />
+                  <meshStandardMaterial color={fitCol} roughness={0.32} metalness={0.14} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
+                </mesh>
+              )}
+              {fit === 'cross' && (
+                <mesh position={[0, isVert ? 0 : r * 1.8, isVert ? -r * 1.8 : 0]} rotation={isVert ? [Math.PI / 2, 0, 0] : [0, 0, 0]}>
+                  <cylinderGeometry args={[r * 1.12, r * 1.12, collarLen * 0.9, 16]} />
+                  <meshStandardMaterial color={fitCol} roughness={0.32} metalness={0.14} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
+                </mesh>
+              )}
+              {fit === 'elbow_90' && (
+                <mesh position={[isVert ? 0 : w / 2, isVert ? h / 2 : 0, 0]}>
+                  <sphereGeometry args={[r * 1.32, 14, 14]} />
+                  <meshStandardMaterial color={fitCol} roughness={0.32} metalness={0.14} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
+                </mesh>
+              )}
+            </group>
+          );
+        })()}
     </group>
   );
 }

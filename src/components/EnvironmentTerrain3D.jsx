@@ -6,6 +6,7 @@ import { useBimStore } from '../store/useBimStore';
 import CinemaLandscapeAndWater3D from './CinemaLandscapeAndWater3D';
 import { computeSunLighting } from '../engine/environmentEngine';
 import { computeSunVector } from './SunPathController';
+import { buildRoadStrips } from '../engine/siteLandEngine';
 
 /**
  * Blank Terrain Default (0 beban saat mode 3D Biasa) + Lampu Studio.
@@ -28,6 +29,7 @@ export default function EnvironmentTerrain3D({
 }) {
   const shadowRes = graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1536 : 1024;
   const sunPath = useBimStore((s) => s.sunPath);
+  const siteConfig = useBimStore((s) => s.budgetConfig?.siteConfig || null);
   const sunPathActive = Boolean(sunPath?.enabled);
   const sunHourNow = sunPathActive ? Number(sunPath.hour ?? 12) : Number(environmentConfig?.sunHour ?? 12.5);
   const isNight = computeSunLighting(sunHourNow).isNight;
@@ -286,6 +288,40 @@ export default function EnvironmentTerrain3D({
           yardSize={yardSize}
         />
       )}
+
+      {/* 3D Land Plot Boundary & Adjacent Road Strip(s) from New Project Blueprint */}
+      {!isStructView &&
+        siteConfig?.showInViewport !== false &&
+        Array.isArray(siteConfig?.points) &&
+        siteConfig.points.length >= 3 && (() => {
+          const loopPts = [...siteConfig.points, siteConfig.points[0]].map((p) => [p.x, 0.025, p.z]);
+          const roads = buildRoadStrips(siteConfig);
+          return (
+            <group name="project-site-land-and-roads">
+              <Line
+                points={loopPts}
+                color="#34d399"
+                lineWidth={2.0}
+                dashed
+                dashSize={0.55}
+                gapSize={0.35}
+                transparent
+                opacity={0.85}
+              />
+              {roads.map((r) => (
+                <mesh
+                  key={`road3d-${r.id}`}
+                  position={[r.x, 0.008, r.z]}
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  receiveShadow
+                >
+                  <planeGeometry args={[r.w, r.d]} />
+                  <meshStandardMaterial color="#1f2937" roughness={0.92} metalness={0.04} />
+                </mesh>
+              ))}
+            </group>
+          );
+        })()}
     </group>
   );
 }

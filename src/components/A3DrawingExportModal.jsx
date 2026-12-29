@@ -33,10 +33,10 @@ export default function A3DrawingExportModal() {
     unit: 'mm',
     colorMode: 'grayscale',
     scaleOverride: 0, // 0 = Auto Fit Standar
-    landWidth: Math.max(12, Math.ceil((budgetConfig.buildingLength || 8) + 6)),
-    landDepth: Math.max(14, Math.ceil((budgetConfig.buildingWidth || 6) + 8)),
+    landWidth: Math.max(12, Math.ceil(Number(budgetConfig.siteConfig?.widthM) || (budgetConfig.buildingLength || 8) + 6)),
+    landDepth: Math.max(14, Math.ceil(Number(budgetConfig.siteConfig?.depthM) || (budgetConfig.buildingWidth || 6) + 8)),
     frontSetback: 4.0,
-    roadWidth: 4.0,
+    roadWidth: Number(budgetConfig.siteConfig?.roadWidthM) || 4.0,
   });
 
   const exportContext = useMemo(
@@ -52,6 +52,7 @@ export default function A3DrawingExportModal() {
       fullState: useBimStore.getState(),
       meta: {
         ...meta,
+        siteConfig: budgetConfig.siteConfig || null,
         projectName: meta.projectName || budgetConfig.projectName || 'Proyek BIM',
       },
     }),

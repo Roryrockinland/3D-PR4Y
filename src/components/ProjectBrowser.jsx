@@ -18,6 +18,7 @@ export default function ProjectBrowser() {
   const [newLevelElev, setNewLevelElev] = useState('');
   const [autoExtendStairs, setAutoExtendStairs] = useState(true);
   const [segmentsOpen, setSegmentsOpen] = useState(true);
+  const [roomLabelsMenuOpen, setRoomLabelsMenuOpen] = useState(false);
 
   const tab = useBimStore((s) => s.activeBrowserTab);
   const setTab = useBimStore((s) => s.setActiveBrowserTab);
@@ -58,6 +59,8 @@ export default function ProjectBrowser() {
   const autoOptimizeMaterialsForBudget = useBimStore((s) => s.autoOptimizeMaterialsForBudget);
   const injectBudget = useBimStore((s) => s.injectBudget);
   const showRoomLabels = useBimStore((s) => s.showRoomLabels);
+  const showElectricityLabels = useBimStore((s) => s.showElectricityLabels);
+  const toggleElectricityLabels = useBimStore((s) => s.toggleElectricityLabels);
   const toggleRoomLabels = useBimStore((s) => s.toggleRoomLabels);
   const renderQualityMode = useBimStore((s) => s.renderQualityMode);
   const setRenderQualityMode = useBimStore((s) => s.setRenderQualityMode);
@@ -173,21 +176,147 @@ export default function ProjectBrowser() {
                 </button>
               </div>
 
+              {(() => {
+                const roomEls = elements.filter((e) => e && e.type === 'room');
+                const hiddenRoomCount = roomEls.filter((e) => hiddenElementIds?.[e.id]).length;
+                const setManyRoomVisibility = (hide) => {
+                  const nextHidden = { ...(hiddenElementIds || {}) };
+                  for (const rm of roomEls) {
+                    if (hide) nextHidden[rm.id] = true;
+                    else delete nextHidden[rm.id];
+                  }
+                  useBimStore.setState({
+                    hiddenElementIds: nextHidden,
+                    showRoomLabels: !hide,
+                  });
+                };
+                return (
+                  <div className="rounded-lg border border-emerald-500/45 overflow-hidden bg-slate-950/50">
+                    <div className="flex items-stretch">
+                      <button
+                        type="button"
+                        onClick={toggleRoomLabels}
+                        className={`flex-1 py-1.5 px-2.5 text-[11px] font-bold flex items-center justify-between transition ${
+                          showRoomLabels
+                            ? 'bg-emerald-950/70 hover:bg-emerald-900/75 text-emerald-200'
+                            : 'bg-slate-900/80 hover:bg-slate-800 text-slate-400'
+                        }`}
+                        title="Tampilkan atau sembunyikan semua label ruang hijau di 3D/2D"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          {showRoomLabels ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
+                          <span>Label Ruang Hijau ({roomEls.length})</span>
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          {showRoomLabels ? (hiddenRoomCount > 0 ? `${roomEls.length - hiddenRoomCount}/${roomEls.length}` : 'ON') : 'OFF'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRoomLabelsMenuOpen((v) => !v)}
+                        className="px-2 bg-slate-900/90 hover:bg-emerald-900/60 border-l border-emerald-500/35 text-emerald-300 flex items-center justify-center transition"
+                        title="Buka dropdown untuk sembunyikan/tampilkan tiap label ruang satu per satu"
+                      >
+                        {roomLabelsMenuOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                    </div>
+
+                    {roomLabelsMenuOpen && (
+                      <div className="p-2 border-t border-emerald-500/30 space-y-1.5 bg-slate-950/90">
+                        {roomEls.length === 0 ? (
+                          <div className="text-[10px] text-slate-400 text-center py-1">
+                            Belum ada label ruang di kanvas.
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1 pb-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setManyRoomVisibility(false)}
+                                className="flex-1 py-0.5 rounded bg-emerald-700/70 hover:bg-emerald-600 text-[9.5px] font-bold text-white"
+                              >
+                                Tampil Semua
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setManyRoomVisibility(true)}
+                                className="flex-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9.5px] font-bold text-slate-200"
+                              >
+                                Sembunyi Semua
+                              </button>
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1 pr-0.5">
+                              {roomEls.map((rm) => {
+                                const isRmHidden = Boolean(hiddenElementIds?.[rm.id]) || !showRoomLabels;
+                                const area = ((Number(rm.dimensions?.[0]) || 1) * (Number(rm.dimensions?.[2]) || 1)).toFixed(1);
+                                return (
+                                  <div
+                                    key={rm.id}
+                                    className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded border text-[10px] transition ${
+                                      selectedId === rm.id
+                                        ? 'bg-emerald-900/50 border-emerald-400 text-white'
+                                        : 'bg-slate-900/80 border-slate-800 text-slate-200 hover:border-emerald-600/60'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => selectElement(rm.id)}
+                                      className={`flex-1 text-left truncate ${isRmHidden ? 'line-through text-slate-500' : ''}`}
+                                      title={`Pilih ${rm.name} (${area} m²)`}
+                                    >
+                                      {rm.name} <span className="text-[9px] text-slate-400 font-mono">({area}m²)</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!showRoomLabels && hiddenElementIds?.[rm.id]) {
+                                          useBimStore.setState({ showRoomLabels: true });
+                                        }
+                                        toggleElementVisibility(rm.id);
+                                      }}
+                                      className={`p-1 rounded transition ${
+                                        Boolean(hiddenElementIds?.[rm.id])
+                                          ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900'
+                                          : 'bg-emerald-950/80 text-emerald-300 hover:bg-emerald-900'
+                                      }`}
+                                      title={Boolean(hiddenElementIds?.[rm.id]) ? 'Tampilkan label ini' : 'Sembunyikan label ini'}
+                                    >
+                                      {Boolean(hiddenElementIds?.[rm.id]) ? <EyeOff size={11} /> : <Eye size={11} />}
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Toggle Label Listrik / MCB */}
               <button
                 type="button"
-                onClick={toggleRoomLabels}
+                onClick={toggleElectricityLabels}
                 className={`w-full py-1.5 px-2.5 rounded-lg border text-[11px] font-bold flex items-center justify-between transition ${
-                  showRoomLabels
-                    ? 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-500/50 text-emerald-200'
-                    : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-400'
+                  showElectricityLabels !== false
+                    ? 'bg-amber-950/60 border-amber-500/50 text-amber-200 hover:bg-amber-900/60'
+                    : 'bg-slate-900/80 border-slate-700 text-slate-400 hover:text-white'
                 }`}
-                title="Tampilkan atau sembunyikan label hijau nama & luas ruangan di 3D/2D"
+                title="Tampilkan atau sembunyikan badge ELECTRICITY / MCB di tampilan 3D"
               >
                 <span className="flex items-center gap-1.5">
-                  {showRoomLabels ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
-                  Label Ruang Hijau
+                  {showElectricityLabels !== false ? (
+                    <Eye size={13} className="text-amber-300" />
+                  ) : (
+                    <EyeOff size={13} className="text-slate-500" />
+                  )}
+                  <span>Label Listrik / MCB</span>
                 </span>
-                <span className="font-mono text-[10px]">{showRoomLabels ? 'ON' : 'OFF'}</span>
+                <span className="font-mono text-[10px] uppercase">
+                  {showElectricityLabels !== false ? 'ON' : 'OFF'}
+                </span>
               </button>
 
               {/* Tombol Cepat Menara Tangga jika ada Lantai 2 s/d Lantai N */}

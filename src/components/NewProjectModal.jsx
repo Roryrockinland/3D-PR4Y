@@ -10,6 +10,8 @@ import { readProjectAutoBackup } from '../utils/projectPersistence';
 import { listRecentGalleryProjects, deleteProjectFromDb, saveAutoSaveSnapshot } from '../utils/indexedDbStorage';
 import { render2dPlanThumbDataUrl, capture3dThumbDataUrl, formatRelativeTimeId } from '../utils/projectThumbnails';
 import { SUPPORTED_IMPORT_FORMATS, SUPPORTED_IMPORT_ACCEPT } from '../utils/universalProjectImporter';
+import LandBlueprintEditor from './LandBlueprintEditor';
+import { createDefaultSiteConfig } from '../engine/siteLandEngine';
 
 const BUDGET_PRESETS = [
   { label: 'Rp 50 Jt', value: 50000000 },
@@ -49,6 +51,16 @@ export default function NewProjectModal() {
   const [buildingLength, setBuildingLength] = useState(budgetConfig.buildingLength || 8);
   const [buildingWidth, setBuildingWidth] = useState(budgetConfig.buildingWidth || 6);
   const [wallHeight, setWallHeight] = useState(budgetConfig.wallHeight || 3.5);
+  const [siteConfig, setSiteConfig] = useState(() =>
+    budgetConfig.siteConfig
+      ? createDefaultSiteConfig(budgetConfig.siteConfig)
+      : createDefaultSiteConfig({
+          widthM: Math.max(12, (Number(budgetConfig.buildingLength) || 8) + 4),
+          depthM: Math.max(15, (Number(budgetConfig.buildingWidth) || 6) + 6),
+          roadSide: 'south',
+          roadWidthM: 5,
+        })
+  );
   const [renderQualityMode, setRenderQualityMode] = useState(storeRenderQuality || 'standard');
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(!budgetConfig.initialized);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
@@ -133,6 +145,7 @@ export default function NewProjectModal() {
       buildingLength: parsedL,
       buildingWidth: parsedW,
       wallHeight: parsedH,
+      siteConfig,
       renderQualityMode,
     });
   };
@@ -449,6 +462,14 @@ export default function NewProjectModal() {
               className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
+
+          {/* BLUEPRINT TANAH / BENTUK TANAH & LETAK JALAN (DI LUAR & DI ATAS OPSI TEMPLATE) */}
+          <LandBlueprintEditor
+            siteConfig={siteConfig}
+            onChange={setSiteConfig}
+            buildingLength={parsedL}
+            buildingWidth={parsedW}
+          />
 
           {/* v21.1: TEMPLATE AWAL KANVAS + INPUT MANUAL PANJANG × LEBAR BANGUNAN */}
           <div className="p-4 rounded-xl bg-slate-950/80 border border-sky-700/60 space-y-3.5">

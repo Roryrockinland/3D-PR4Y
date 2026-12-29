@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { isCurvedWall, sampleWallPointAtOffset } from './curvedWallGeometry';
-import { isArchedTopOpening, isRoundOculusOpening } from './curvedOpeningGeometry';
+import { isCurvedWall, sampleWallPointAtOffset } from './curvedWallGeometry.js';
+import { isArchedTopOpening, isRoundOculusOpening } from './curvedOpeningGeometry.js';
 
 const CLEAN_ARCHITECTURAL_ANGLES = [30, 45, 60, 90, 108, 120, 135, 150];
 

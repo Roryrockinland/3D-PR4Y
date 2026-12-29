@@ -1,10 +1,35 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
-import { FastForward, Sparkles, CheckCircle2, RotateCcw, Layers } from 'lucide-react';
+import { FastForward, Sparkles, CheckCircle2, RotateCcw, Layers, GripVertical, X } from 'lucide-react';
 import { useAiBuildStore } from '../store/useAiBuildStore';
 import { useBimStore } from '../store/useBimStore';
+
+const HUD_POS_KEY = '3d-pr4y:ai-swarm-hud-pos:v1';
+
+function readSavedHudPos() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(HUD_POS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) return { x: p.x, y: p.y };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHudPos(pos) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pos) window.localStorage.setItem(HUD_POS_KEY, JSON.stringify(pos));
+    else window.localStorage.removeItem(HUD_POS_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function easeOutCubic(t) {
   const c = Math.max(0, Math.min(1, t));
@@ -539,6 +564,8 @@ export function AiBuildCursors2D({ scale = 42 }) {
  */
 export function AiBuildHudOverlay() {
   const active = useAiBuildStore((s) => s.active);
+  const hudDismissed = useAiBuildStore((s) => Boolean(s.hudDismissed));
+  const dismissHud = useAiBuildStore((s) => s.dismissHud);
   const projectName = useAiBuildStore((s) => s.projectName);
   const phaseName = useAiBuildStore((s) => s.phaseName);
   const phaseIndex = useAiBuildStore((s) => s.phaseIndex);
@@ -556,33 +583,111 @@ export function AiBuildHudOverlay() {
   const sectionCut = useBimStore((s) => s.sectionCut);
   const updateSectionCut = useBimStore((s) => s.updateSectionCut);
 
-  const toggleExplode = () => {
-    const on = !(sectionCut?.enabled && sectionCut?.exploded);
-    updateSectionCut({ enabled: on, exploded: on, explodeFactor: on ? 0.65 : 0.65 });
+  const hudRef = useRef(null);
+  const dragRef = useRef(null);
+  const [pos, setPos] = useState(() => readSavedHudPos());
+
+  const onDragStart = (e) => {
+    const el = hudRef.current;
+    const parent = el?.offsetParent;
+    if (!el || !parent) return;
+    e.preventDefault();
+    const elRect = el.getBoundingClientRect();
+    const pRect = parent.getBoundingClientRect();
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: elRect.left - pRect.left,
+      origY: elRect.top - pRect.top,
+      maxX: Math.max(8, pRect.width - elRect.width - 8),
+      maxY: Math.max(8, pRect.height - elRect.height - 8),
+    };
+    const onMove = (ev) => {
+      if (!dragRef.current) return;
+      const dx = ev.clientX - dragRef.current.startX;
+      const dy = ev.clientY - dragRef.current.startY;
+      const next = {
+        x: Math.max(8, Math.min(dragRef.current.maxX, dragRef.current.origX + dx)),
+        y: Math.max(8, Math.min(dragRef.current.maxY, dragRef.current.origY + dy)),
+      };
+      setPos(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (dragRef.current) {
+        setPos((cur) => {
+          if (cur) saveHudPos(cur);
+          return cur;
+        });
+      }
+      dragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
+  const resetPos = () => {
+    setPos(null);
+    saveHudPos(null);
+  };
+
+  const toggleExplode = () => {
+    const on = !(sectionCut?.enabled && sectionCut?.exploded);
+    updateSectionCut({ enabled: on, exploded: on, explodeFactor: 0.65 });
+  };
+
+  const posStyle = pos
+    ? { left: `${pos.x}px`, top: `${pos.y}px`, bottom: 'auto', transform: 'none' }
+    : undefined;
+
   if (!active) {
-    if (!hasLastBuild) return null;
+    if (!hasLastBuild || hudDismissed) return null;
     const isExploded = Boolean(sectionCut?.enabled && sectionCut?.exploded);
     return (
-      <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full bg-slate-950/88 border border-emerald-500/50 shadow-xl backdrop-blur px-3 py-1.5 text-[11px]">
-        <CheckCircle2 size={13} className="text-emerald-400" />
-        <span className="text-slate-200 font-semibold">AI Swarm selesai ({totalCount} elemen)</span>
+      <div
+        ref={hudRef}
+        style={posStyle}
+        className={`absolute z-30 flex items-center gap-1.5 rounded-full bg-slate-950/95 border border-emerald-500/50 shadow-2xl px-2.5 py-1.5 text-[11px] select-none ${
+          pos ? '' : 'bottom-[86px] left-1/2 -translate-x-1/2'
+        }`}
+      >
+        <button
+          type="button"
+          onPointerDown={onDragStart}
+          onDoubleClick={resetPos}
+          title="Drag untuk memindahkan posisi • Klik 2× untuk reset"
+          className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-cyan-300 p-0.5 rounded shrink-0"
+        >
+          <GripVertical size={13} />
+        </button>
+        <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+        <span className="text-slate-200 font-semibold whitespace-nowrap">
+          AI Swarm selesai ({totalCount} elemen)
+        </span>
         <button
           type="button"
           onClick={replayLastBuild}
-          className="px-2 py-0.5 rounded-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold flex items-center gap-1"
+          className="px-2 py-0.5 rounded-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold flex items-center gap-1 whitespace-nowrap"
         >
           <RotateCcw size={10} /> Replay Swarm
         </button>
         <button
           type="button"
           onClick={toggleExplode}
-          className={`px-2 py-0.5 rounded-full font-bold flex items-center gap-1 ${
+          className={`px-2 py-0.5 rounded-full font-bold flex items-center gap-1 whitespace-nowrap ${
             isExploded ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40'
           }`}
         >
           <Layers size={10} /> {isExploded ? 'Satukan' : 'Explode BIM'}
+        </button>
+        <button
+          type="button"
+          onClick={dismissHud}
+          title="Tutup banner AI Swarm (rekaman tetap tersimpan di menu AI Architect)"
+          className="ml-0.5 p-1 rounded-full bg-slate-800/90 hover:bg-rose-600 text-slate-300 hover:text-white transition shrink-0"
+        >
+          <X size={11} />
         </button>
       </div>
     );
@@ -596,9 +701,24 @@ export function AiBuildHudOverlay() {
       : 0;
 
   return (
-    <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(92%,560px)] rounded-2xl bg-slate-950/92 border border-cyan-400/60 shadow-2xl backdrop-blur-md px-3.5 py-2.5 text-xs space-y-2">
+    <div
+      ref={hudRef}
+      style={posStyle}
+      className={`absolute z-30 w-[min(92%,560px)] rounded-2xl bg-slate-950/95 border border-cyan-400/60 shadow-2xl px-3.5 py-2.5 text-xs space-y-2 select-none ${
+        pos ? '' : 'bottom-[86px] left-1/2 -translate-x-1/2'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 flex items-center gap-2">
+        <div className="min-w-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            onPointerDown={onDragStart}
+            onDoubleClick={resetPos}
+            title="Drag untuk memindahkan posisi • Klik 2× untuk reset"
+            className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-cyan-300 p-0.5 rounded shrink-0"
+          >
+            <GripVertical size={14} />
+          </button>
           <Sparkles size={14} className="text-cyan-300 animate-pulse shrink-0" />
           <div className="min-w-0">
             <div className="font-black text-white truncate">

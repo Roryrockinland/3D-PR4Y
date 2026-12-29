@@ -1,4 +1,4 @@
-import { getWallEndpoints2D } from './wallGeometry';
+import { getWallEndpoints2D } from './wallGeometry.js';
 
 export const ELECTRICITY_CATALOG = [
   {
@@ -244,12 +244,170 @@ export const PVC_PIPE_CATALOG = [
   },
 ];
 
+export const PIPE_FITTING_OPTIONS = [
+  { id: 'straight', label: 'Lurus (Tanpa Cabang)', extraCost: 0 },
+  { id: 'elbow_90', label: 'Elbow / Siku 90°', extraCost: 24000 },
+  { id: 'tee', label: 'Sambungan T (Tee)', extraCost: 28000 },
+  { id: 'cross', label: 'Sambungan + (Cross)', extraCost: 38000 },
+  { id: 'reducer', label: 'Reducer / Sock Sambung', extraCost: 18000 },
+];
+
+export function getPipeFittingMeta(fittingId = 'straight') {
+  return PIPE_FITTING_OPTIONS.find((f) => f.id === fittingId) || PIPE_FITTING_OPTIONS[0];
+}
+
 export function getElectricityMeta(itemId = 'elec_neon_t8') {
   return ELECTRICITY_CATALOG.find((e) => e.id === itemId) || ELECTRICITY_CATALOG[0];
 }
 
 export function getPvcPipeMeta(itemId = 'pvc_pipe_clean') {
   return PVC_PIPE_CATALOG.find((p) => p.id === itemId) || PVC_PIPE_CATALOG[0];
+}
+
+/**
+ * Automatically ensures 1 Main MCB Panel (reused for every lamp on the project/level)
+ * and 1 Switch (upgraded to multi-gang 2/3/4 buttons when additional lamps are added,
+ * unless `createNewSwitch: true` is passed).
+ *
+ * Returns `{ addedElements, updatedElementsMap, mcbId, switchId, switchGangs, addedMcb, addedSwitch }`.
+ */
+export function buildAutoMcbAndSwitchForLamp({
+  lampEl,
+  existingElements = [],
+  levels = [],
+  createNewSwitch = false,
+}) {
+  const levelId = lampEl?.levelId || 'L1';
+  const lvlObj = levels.find((l) => l.id === levelId) || levels[0] || { elevation: 0 };
+  const lvlElev = Number(lvlObj?.elevation) || 0;
+  const lampPos = lampEl?.position || [0, lvlElev + 2.8, 0];
+
+  const addedElements = [];
+  const updatedElementsMap = new Map();
+
+  // Nearest wall on the same level (for clean flush mount of MCB / Switch)
+  const levelWalls = existingElements.filter((e) => e && e.type === 'wall' && e.levelId === levelId);
+  const nearestWall = levelWalls.length
+    ? [...levelWalls].sort(
+        (a, b) =>
+          Math.hypot(a.position[0] - lampPos[0], a.position[2] - lampPos[2]) -
+          Math.hypot(b.position[0] - lampPos[0], b.position[2] - lampPos[2])
+      )[0]
+    : null;
+
+  const snapOrOffset = (meta, offsetX, offsetZ, mountH) => {
+    if (nearestWall) {
+      const snapped = computeWallSurfaceSnap(
+        { x: lampPos[0] + offsetX, y: lvlElev + mountH, z: lampPos[2] + offsetZ },
+        nearestWall,
+        meta.defaultDimensions,
+        levels,
+        mountH
+      );
+      if (snapped) return snapped;
+    }
+    return {
+      position: [Number((lampPos[0] + offsetX).toFixed(3)), Number((lvlElev + mountH).toFixed(3)), Number((lampPos[2] + offsetZ).toFixed(3))],
+      rotation: [0, 0, 0],
+      hostWallId: null,
+    };
+  };
+
+  // 1. Main MCB Panel — ONLY create if none exists on the project/level yet!
+  let mcbEl = existingElements.find((e) => e && e.type === 'electricity' && e.mepItemId === 'elec_mcb_box');
+  let addedMcb = false;
+  if (!mcbEl) {
+    const mcbMeta = getElectricityMeta('elec_mcb_box');
+    const mcbSnap = snapOrOffset(mcbMeta, -1.1, 0.8, 1.65);
+    mcbEl = {
+      id: `el-mcb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`,
+      type: 'electricity',
+      mepItemId: 'elec_mcb_box',
+      mountPlane: 'wall',
+      hostWallId: mcbSnap.hostWallId,
+      name: 'Box MCB Utama',
+      levelId,
+      position: mcbSnap.position,
+      dimensions: [...mcbMeta.defaultDimensions],
+      rotation: mcbSnap.rotation,
+      watts: 0,
+      cableType: 'NYM 3×4mm²',
+      material: 'pvcPipe',
+      hostId: null,
+      autoCreated: true,
+    };
+    addedElements.push(mcbEl);
+    addedMcb = true;
+  }
+
+  // 2. Switch (Saklar) — reuse existing switch & upgrade button count (1 → 2 → 3 → 4 tombol) OR create separate switch
+  const existingSwitches = existingElements.filter(
+    (e) => e && e.type === 'electricity' && e.mepItemId === 'elec_switch_socket' && e.levelId === levelId
+  );
+  let switchEl = null;
+  let addedSwitch = false;
+  let switchGangs = 1;
+
+  if (!createNewSwitch && existingSwitches.length > 0) {
+    // Pick nearest switch with < 4 gangs, otherwise fallback to nearest switch
+    const available = existingSwitches
+      .filter((sw) => (Number(sw.switchGangs) || 1) < 4)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.position[0] - lampPos[0], a.position[2] - lampPos[2]) -
+          Math.hypot(b.position[0] - lampPos[0], b.position[2] - lampPos[2])
+      );
+    switchEl = available[0] || existingSwitches[0];
+    const prevLinks = Array.isArray(switchEl.linkedLampIds) ? switchEl.linkedLampIds : [];
+    const nextLinks = lampEl?.id && !prevLinks.includes(lampEl.id) ? [...prevLinks, lampEl.id] : prevLinks;
+    switchGangs = Math.min(4, Math.max(Number(switchEl.switchGangs) || 1, nextLinks.length || 2));
+    const upgraded = {
+      ...switchEl,
+      switchGangs,
+      linkedLampIds: nextLinks,
+      mcbId: switchEl.mcbId || mcbEl.id,
+      name: switchGangs > 1 ? `Saklar Seri (${switchGangs} Tombol)` : 'Saklar (1 Tombol)',
+    };
+    updatedElementsMap.set(switchEl.id, upgraded);
+    switchEl = upgraded;
+  } else {
+    const swMeta = getElectricityMeta('elec_switch_socket');
+    const swOffsetX = addedMcb ? -0.45 : 0.45 * (existingSwitches.length + 1);
+    const swSnap = snapOrOffset(swMeta, swOffsetX, 0.8, 1.2);
+    switchGangs = 1;
+    switchEl = {
+      id: `el-sw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`,
+      type: 'electricity',
+      mepItemId: 'elec_switch_socket',
+      mountPlane: 'wall',
+      hostWallId: swSnap.hostWallId,
+      mcbId: mcbEl.id,
+      switchGangs: 1,
+      linkedLampIds: lampEl?.id ? [lampEl.id] : [],
+      name: existingSwitches.length > 0 ? `Saklar (${existingSwitches.length + 1}) - 1 Tombol` : 'Saklar (1 Tombol)',
+      levelId,
+      position: swSnap.position,
+      dimensions: [...swMeta.defaultDimensions],
+      rotation: swSnap.rotation,
+      watts: 0,
+      cableType: 'NYM 3×1.5mm²',
+      material: 'pvcPipe',
+      hostId: null,
+      autoCreated: true,
+    };
+    addedElements.push(switchEl);
+    addedSwitch = true;
+  }
+
+  return {
+    addedElements,
+    updatedElementsMap,
+    mcbId: mcbEl.id,
+    switchId: switchEl.id,
+    switchGangs,
+    addedMcb,
+    addedSwitch,
+  };
 }
 
 /**
@@ -345,6 +503,62 @@ export function computeCeilingSurfaceSnap(worldPoint, ceiling, itemDims, levels 
     hostCeilingId: ceiling?.id || null,
     hostWallId: null,
   };
+}
+
+export const CABLE_PRICE_PER_M = 14000;
+
+/**
+ * Computes the orthogonal Manhattan cable run length (in meters) allocated to a single
+ * `electricity` element (Lamp -> its Switch, Switch -> Main MCB).
+ * When the user moves ANY lamp, switch, or MCB, this updates immediately for live RAB sync!
+ */
+export function computeElementCableShareMeters(element, elements = [], levels = []) {
+  if (!element || element.type !== 'electricity') return 0;
+  const list = Array.isArray(elements) ? elements : [];
+  const sameLevel = list.filter((e) => e && e.type === 'electricity' && (e.levelId || 'L1') === (element.levelId || 'L1'));
+  if (sameLevel.length < 2) return 0;
+
+  const isMcb = element.mepItemId === 'elec_mcb_box';
+  if (isMcb) return 0; // MCB is the distribution origin
+
+  const isSwitch = element.mepItemId === 'elec_switch_socket';
+  const lvlObj = (Array.isArray(levels) ? levels : []).find((l) => l.id === (element.levelId || 'L1')) || { elevation: 0 };
+  const lvlCeil = list.find((e) => e && e.type === 'ceiling' && e.levelId === (element.levelId || 'L1'));
+  const trunkY = lvlCeil
+    ? Number((lvlCeil.position[1] + (lvlCeil.dimensions?.[1] || 0.12) / 2 + 0.03).toFixed(3))
+    : Number(((lvlObj.elevation ?? 0) + 3.38).toFixed(3));
+
+  const mcb =
+    (element.mcbId && list.find((e) => e && e.id === element.mcbId)) ||
+    list.find((e) => e && e.type === 'electricity' && e.mepItemId === 'elec_mcb_box') ||
+    sameLevel[0];
+
+  let source = mcb;
+  if (!isSwitch) {
+    // Lamps route to their linked Switch first (or nearest switch on the same level)
+    const assignedSwitch = element.switchId && sameLevel.find((e) => e.id === element.switchId);
+    if (assignedSwitch) {
+      source = assignedSwitch;
+    } else {
+      const switches = sameLevel.filter((e) => e.mepItemId === 'elec_switch_socket');
+      if (switches.length > 0) {
+        source = [...switches].sort(
+          (a, b) =>
+            Math.hypot((a.position[0] || 0) - (element.position[0] || 0), (a.position[2] || 0) - (element.position[2] || 0)) -
+            Math.hypot((b.position[0] || 0) - (element.position[0] || 0), (b.position[2] || 0) - (element.position[2] || 0))
+        )[0];
+      }
+    }
+  }
+
+  if (!source || source.id === element.id) return 0;
+  const pA = source.position || [0, 0, 0];
+  const pB = element.position || [0, 0, 0];
+  // Orthogonal Manhattan route: riser from source -> trunkY -> X/Z orthogonal run -> drop down to element
+  const riserA = Math.abs(trunkY - (Number(pA[1]) || 0));
+  const runXZ = Math.abs((Number(pB[0]) || 0) - (Number(pA[0]) || 0)) + Math.abs((Number(pB[2]) || 0) - (Number(pA[2]) || 0));
+  const dropB = Math.abs(trunkY - (Number(pB[1]) || 0));
+  return Number(Math.max(0.2, riserA + runXZ + dropB).toFixed(2));
 }
 
 export function buildAutoElectricityCables(elements = [], levels = []) {
@@ -445,6 +659,7 @@ export function buildAutoElectricityCables(elements = [], levels = []) {
     clamps,
     tdusPoints,
     totalCableMeters: Number(totalCableMeters.toFixed(2)),
+    estimatedCableCost: Math.round(totalCableMeters * 14000),
     totalWatts,
     mcbAmpere,
   };

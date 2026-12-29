@@ -80,7 +80,14 @@ export function applyAiPatchToProject(currentProject, patchObj) {
   const added = Array.isArray(patchObj?.add) ? patchObj.add : [];
 
   const nextElements = [];
+  let lockedProtected = 0;
   for (const el of currentProject.elements) {
+    // Lock Anchor protection: elements marked `locked: true` are strictly read-only for AI!
+    if (el.locked) {
+      if (removeSet.has(el.id) || updates.has(el.id)) lockedProtected += 1;
+      nextElements.push({ ...el });
+      continue;
+    }
     if (removeSet.has(el.id)) continue;
     if (el.hostId && removeSet.has(el.hostId)) continue;
     const upd = updates.get(el.id);
@@ -100,7 +107,9 @@ export function applyAiPatchToProject(currentProject, patchObj) {
     elements: nextElements,
     civilNotes: [
       ...(Array.isArray(patchObj?.civilNotes) ? patchObj.civilNotes : []),
-      `Patch AI diterapkan: +${added.length} tambah, ${updates.size} ubah, -${removeSet.size} hapus.`,
+      `Patch AI diterapkan: +${added.length} tambah, ${updates.size} ubah, -${removeSet.size} hapus.${
+        lockedProtected > 0 ? ` (${lockedProtected} elemen terkunci dilindungi)` : ''
+      }`,
     ],
   };
 }

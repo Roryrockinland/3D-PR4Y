@@ -370,4 +370,109 @@ export const COMMERCIAL_PROJECT_TEMPLATES = [
       return { levels, elements, projectName: 'Ruko Komersial 3 Lantai (5x12m)' };
     },
   },
+  {
+    id: 'rumah_tipe_60',
+    name: 'Rumah Tipe 60 Modern',
+    subtitle: '1 Lantai • 8.0 × 9.0 m • 3 KT, 1 KM, Teras',
+    stories: 1,
+    areaM2: 60,
+    dimensions: [8.0, 9.0, 3.2],
+    tag: 'Populer',
+    description: 'Denah keluarga modern lengkap dengan 3 kamar tidur, ruang tamu luas, dapur, kamar mandi, plafon drop LED, & elevasi teras depan.',
+    build: () => {
+      const seq = { n: 1 };
+      const L = 8.0, W = 9.0, H = 3.2;
+      const levels = [
+        { id: 'L1', name: 'Level 1 - Lantai Dasar', elevation: 0 },
+        { id: 'L2', name: 'Level 2 - Atap', elevation: H },
+      ];
+      const shell = createStoryShell({ levelId: 'L1', baseY: 0, L, W, H, isGround: true, seqRef: seq });
+      shell.els[0].elevationZones = [{ id: 'ez-teras-60', side: 'south', widthM: 1.5, deltaY: -0.1, label: 'Depan (+Z)' }];
+      shell.els[0].showCustomGrid = true;
+      const elements = [
+        ...shell.els,
+        { id: 't60-pt-1', type: 'wall', name: 'Sekat Tengah', levelId: 'L1', position: [-0.5, H / 2, 0], dimensions: [8.6, H, 0.16], rotation: [0, Math.PI / 2, 0], material: 'aci_plaster', hostId: null },
+        { id: 't60-pt-2', type: 'wall', name: 'Sekat KT 1-2', levelId: 'L1', position: [-2.25, H / 2, -1.0], dimensions: [3.3, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 't60-pt-3', type: 'wall', name: 'Sekat KT 3 / KM', levelId: 'L1', position: [-2.25, H / 2, 2.0], dimensions: [3.3, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 't60-rm-1', type: 'room', name: 'Ruang Keluarga', levelId: 'L1', position: [1.75, 0.04, 0], dimensions: [4.2, 0.05, 8.4], rotation: [0, 0, 0], material: 'room_granite', hostId: null },
+        {
+          id: 't60-roof', type: 'roof', name: 'Atap Limas Tipe 60', levelId: 'L2',
+          position: [0, Number((H + 1.05).toFixed(3)), 0], dimensions: [9.2, 2.1, 10.2], rotation: [0, 0, 0],
+          material: 'roofTile', roofStyle: 'hip', roofCoveringType: 'tile', tileStyle: 'genteng_morando',
+          roofTrussType: 'baja_ringan', pitchDeg: 26, overhang: 0.6, ridgeAxis: 'z', hostId: null,
+        },
+      ];
+      return { levels, elements, projectName: 'Rumah Tipe 60 Modern (8x9m)' };
+    },
+  },
+  {
+    id: 'rumah_tipe_72',
+    name: 'Rumah Tipe 72 Tropical',
+    subtitle: '1 Lantai • 8.0 × 12.0 m • 3 KT, 2 KM, Teras',
+    stories: 1,
+    areaM2: 72,
+    dimensions: [8.0, 12.0, 3.4],
+    tag: 'Tropical',
+    description: 'Hunian lapang bergaya tropical modern dengan sirkulasi udara silang, plafon drop LED tinggi 3.4 m, & zona elevasi teras depan/belakang.',
+    build: () => {
+      const seq = { n: 1 };
+      const L = 8.0, W = 12.0, H = 3.4;
+      const levels = [
+        { id: 'L1', name: 'Level 1 - Lantai Dasar', elevation: 0 },
+        { id: 'L2', name: 'Level 2 - Atap', elevation: H },
+      ];
+      const shell = createStoryShell({ levelId: 'L1', baseY: 0, L, W, H, isGround: true, seqRef: seq });
+      shell.els[0].elevationZones = [{ id: 'ez-teras-72', side: 'south', widthM: 2.0, deltaY: -0.1, label: 'Depan (+Z)' }];
+      shell.els[0].gridStepX = 1.0;
+      shell.els[0].gridStepZ = 1.5;
+      const elements = [
+        ...shell.els,
+        { id: 't72-pt-1', type: 'wall', name: 'Sekat Utama', levelId: 'L1', position: [0, H / 2, 0], dimensions: [11.6, H, 0.16], rotation: [0, Math.PI / 2, 0], material: 'aci_plaster', hostId: null },
+        { id: 't72-pt-2', type: 'wall', name: 'Sekat KT 1-2', levelId: 'L1', position: [-2.0, H / 2, -1.5], dimensions: [3.8, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 't72-pt-3', type: 'wall', name: 'Sekat KT 3 / Servis', levelId: 'L1', position: [-2.0, H / 2, 2.5], dimensions: [3.8, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 't72-rm-1', type: 'room', name: 'Ruang Tamu & Makan', levelId: 'L1', position: [2.0, 0.04, 0], dimensions: [3.7, 0.05, 11.4], rotation: [0, 0, 0], material: 'marble', hostId: null },
+        {
+          id: 't72-roof', type: 'roof', name: 'Atap Limas Tipe 72', levelId: 'L2',
+          position: [0, Number((H + 1.15).toFixed(3)), 0], dimensions: [9.4, 2.3, 13.4], rotation: [0, 0, 0],
+          material: 'roofTile', roofStyle: 'hip', roofCoveringType: 'tile', tileStyle: 'genteng_morando',
+          roofTrussType: 'baja_ringan', pitchDeg: 27, overhang: 0.7, ridgeAxis: 'z', hostId: null,
+        },
+      ];
+      return { levels, elements, projectName: 'Rumah Tipe 72 Tropical (8x12m)' };
+    },
+  },
+  {
+    id: 'kos_kosan_4_kamar',
+    name: 'Kos-kosan 4 Kamar',
+    subtitle: '1 Lantai • 8.0 × 12.0 m • 4 Kamar + Koridor',
+    stories: 1,
+    areaM2: 96,
+    dimensions: [8.0, 12.0, 3.2],
+    tag: 'Investasi',
+    description: 'Layout rumah kos efisien 4 kamar dengan koridor tengah 1.8 m, siap dikembangkan jadi 2 lantai.',
+    build: () => {
+      const seq = { n: 1 };
+      const L = 8.0, W = 12.0, H = 3.2;
+      const levels = [
+        { id: 'L1', name: 'Level 1 - 4 Kamar Kos', elevation: 0 },
+        { id: 'L2', name: 'Level 2 - Atap', elevation: H },
+      ];
+      const shell = createStoryShell({ levelId: 'L1', baseY: 0, L, W, H, isGround: true, seqRef: seq });
+      const elements = [
+        ...shell.els,
+        { id: 'tkos-k1', type: 'wall', name: 'Dinding Koridor Kiri', levelId: 'L1', position: [-0.9, H / 2, 0], dimensions: [11.6, H, 0.16], rotation: [0, Math.PI / 2, 0], material: 'aci_plaster', hostId: null },
+        { id: 'tkos-k2', type: 'wall', name: 'Dinding Koridor Kanan', levelId: 'L1', position: [0.9, H / 2, 0], dimensions: [11.6, H, 0.16], rotation: [0, Math.PI / 2, 0], material: 'aci_plaster', hostId: null },
+        { id: 'tkos-s1', type: 'wall', name: 'Sekat Kamar Kiri', levelId: 'L1', position: [-2.45, H / 2, 0], dimensions: [2.9, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 'tkos-s2', type: 'wall', name: 'Sekat Kamar Kanan', levelId: 'L1', position: [2.45, H / 2, 0], dimensions: [2.9, H, 0.16], rotation: [0, 0, 0], material: 'aci_plaster', hostId: null },
+        { id: 'tkos-rm1', type: 'room', name: 'Koridor Tengah', levelId: 'L1', position: [0, 0.04, 0], dimensions: [1.6, 0.05, 11.4], rotation: [0, 0, 0], material: 'room_granite', hostId: null },
+        {
+          id: 'tkos-roof', type: 'roof', name: 'Atap Pelana Kos-kosan', levelId: 'L2',
+          position: [0, Number((H + 1.05).toFixed(3)), 0], dimensions: [9.2, 2.1, 13.2], rotation: [0, 0, 0],
+          material: 'roofTile', roofStyle: 'gable', roofCoveringType: 'tile', tileStyle: 'genteng_morando',
+          roofTrussType: 'baja_ringan', pitchDeg: 25, overhang: 0.6, ridgeAxis: 'z', hostId: null,
+        },
+      ];
+      return { levels, elements, projectName: 'Kos-kosan 4 Kamar (8x12m)' };
+    },
+  },
 ];

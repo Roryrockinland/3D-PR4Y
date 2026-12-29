@@ -11,14 +11,21 @@ const ProjectDbModal = React.lazy(() => import('./components/ProjectDbModal'));
 import SunPathController from './components/SunPathController';
 import FirstPersonWalkthrough from './components/FirstPersonWalkthrough';
 import { saveAutoSaveSnapshot } from './utils/indexedDbStorage';
+import { saveGlbAssetBuffer } from './utils/glbAssetDb';
+import { startVisitorActivityLogger } from './utils/visitorActivityLogger';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from './utils/projectThumbnails';
 import { saveProjectAutoBackup } from './utils/projectPersistence';
 import {
+  fetchPortalMemberLicense,
   fetchPortalProjectById,
   setActivePortalProjectId,
   syncProjectToPortalServer,
 } from './utils/portalCloudSync';
-import { loadAndVerifyActiveLicense } from './enterprise/licenseVerifier';
+import {
+  loadAndVerifyActiveLicense,
+  saveVerifiedLicenseRecord,
+  verifyEnterpriseLicense,
+} from './enterprise/licenseVerifier';
 import V36EnterpriseSuite from './components/V36EnterpriseSuite';
 import PropertiesPanel from './components/PropertiesPanel';
 import Viewport3D from './components/Viewport3D';
@@ -34,7 +41,6 @@ import A3DrawingExportModal from './components/A3DrawingExportModal';
 import AboutModal from './components/AboutModal';
 import RenderRealLifeModal from './components/RenderRealLifeModal';
 import LevelManagerModal from './components/LevelManagerModal';
-import PropertyStudioView from './components/PropertyStudioView';
 import { useBimStore } from './store/useBimStore';
 
 export default function App() {
@@ -59,12 +65,24 @@ export default function App() {
 
     let lastPortalSyncAt = 0;
 
-    // Auto-verify saved localStorage or bundled /enterprise/license.json on boot
+    // Auto-verify saved localStorage or bundled /enterprise/license.json on boot,
+    // and automatically pull signed Pro/Enterprise website license for logged-in Portal members.
     loadAndVerifyActiveLicense()
       .then((licRes) => {
         if (licRes?.valid && licRes.license) {
           useBimStore.getState().setLicenseInfo(licRes.license);
         }
+        return fetchPortalMemberLicense();
+      })
+      .then(async (portalLic) => {
+        if (!portalLic?.ok || !portalLic.license) return;
+        const verified = await verifyEnterpriseLicense(portalLic.license);
+        if (!verified?.valid || !verified.license) return;
+        const current = useBimStore.getState().licenseInfo;
+        // Never downgrade an active Enterprise license to a lower Pro license
+        if (current?.tier === 'enterprise' && verified.license.tier !== 'enterprise') return;
+        saveVerifiedLicenseRecord(verified.license);
+        useBimStore.getState().setLicenseInfo(verified.license);
       })
       .catch(() => {});
 
@@ -142,11 +160,128 @@ export default function App() {
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('beforeunload', onBeforeUnload);
 
+    // Real-time sync from standalone PR4Y Prop Studio tab (/studio/index.html)
+    const stopVisitorLogger = startVisitorActivityLogger(useBimStore);
+    let propChannel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        propChannel = new BroadcastChannel('pr4y-prop-sync');
+        propChannel.onmessage = async (ev) => {
+          if (ev?.data?.type !== 'PR4Y_PROP_SAVED' || !ev?.data?.payload) return;
+          const p = ev.data.payload;
+          const st = useBimStore.getState();
+          const dims =
+            Array.isArray(p.dimensions) && p.dimensions.length === 3
+              ? p.dimensions.map((n) => Math.max(0.05, Number(n) || 0.5))
+              : [0.8, 0.8, 0.8];
+          const [W, H, D] = dims;
+          const familyId = p.id || `prop_${Date.now().toString(36)}`;
+          const customGlbId = p.glbBuffer ? `prop-glb-${familyId}-${Date.now().toString(36)}` : '';
+
+          // Simpan buffer GLB langsung ke IndexedDB agar model 3D utuh tampil instan (100% offline/tanpa R2!)
+          let savedGlbId = '';
+          if (p.glbBuffer && (p.glbBuffer instanceof ArrayBuffer || ArrayBuffer.isView(p.glbBuffer))) {
+            try {
+              const ab = p.glbBuffer instanceof ArrayBuffer ? p.glbBuffer : p.glbBuffer.buffer.slice(0);
+              await saveGlbAssetBuffer({
+                id: customGlbId,
+                name: p.name || 'Custom Prop',
+                fileName: `${(p.name || 'prop').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.glb`,
+                category: p.category || 'furniture',
+                format: 'glb',
+                source: 'pr4y-prop-studio',
+                remoteUrl: p.glbUrl || '',
+                buffer: ab,
+              });
+              savedGlbId = customGlbId;
+            } catch {
+              savedGlbId = '';
+            }
+          }
+
+          // Konversi parts ke format family ternormalisasi (fallback untuk CustomFamilyRenderer / Outliner)
+          const normParts = Array.isArray(p.parts)
+            ? p.parts.map((pt, idx) => {
+                const pos = Array.isArray(pt.pos) ? pt.pos : [0, H / 2, 0];
+                const size = Array.isArray(pt.size) ? pt.size : [0.2, 0.2, 0.2];
+                const rotDeg = Array.isArray(pt.rot) ? pt.rot : [0, 0, 0];
+                return {
+                  id: pt.id || `p_${idx}`,
+                  name: pt.name || `Komponen ${idx + 1}`,
+                  shape: ['box', 'cylinder', 'sphere', 'cone', 'torus'].includes(pt.kind) ? pt.kind : 'box',
+                  relPos: [pos[0] / W, pos[1] / H - 0.5, pos[2] / D],
+                  relSize: [Math.max(0.02, size[0] / W), Math.max(0.02, size[1] / H), Math.max(0.02, size[2] / D)],
+                  rot: rotDeg.map((deg) => (Number(deg || 0) * Math.PI) / 180),
+                  color: pt.color || '#8a5224',
+                  roughness: pt.roughness ?? 0.5,
+                  metalness: pt.metalness ?? 0.05,
+                  opacity: pt.opacity ?? 1,
+                };
+              })
+            : [];
+
+          const famRecord = {
+            id: familyId,
+            name: p.name || 'Custom Prop',
+            category: p.subcategory || p.category || 'Custom Bebas',
+            scope: p.scope || 'interior',
+            pricePerUnit: Number(p.pricePerUnit) || 0,
+            defaultDimensions: dims,
+            parts: normParts,
+            customGlbId: savedGlbId || undefined,
+            customGlbUrl: p.glbUrl || undefined,
+            thumbUrl: p.thumbUrl || undefined,
+            source: 'pr4y-prop-studio',
+          };
+
+          const curFams = Array.isArray(st.families) ? st.families : [];
+          const famIdx = curFams.findIndex((f) => f.id === familyId);
+          const nextFams = famIdx >= 0 ? curFams.map((f, i) => (i === famIdx ? famRecord : f)) : [famRecord, ...curFams];
+
+          const newEl = {
+            id: `el_${familyId}_${Date.now().toString(36)}`,
+            type: 'family',
+            familyId,
+            name: p.name || 'Custom Prop',
+            category: p.category || 'furniture',
+            scope: p.scope || 'interior',
+            subcategory: p.subcategory || undefined,
+            pricePerUnit: Number(p.pricePerUnit) || undefined,
+            levelId: st.activeLevelId || st.activeLevel || 'L1',
+            position: [0, Math.max(0.1, dims[1] / 2), 0],
+            dimensions: dims,
+            rotation: [0, 0, 0],
+            material: 'wood_hpl',
+            customGlbId: savedGlbId || undefined,
+            customGlbUrl: p.glbUrl || undefined,
+            customGlbName: p.name || 'Custom Prop',
+            modelFormat: 'glb',
+            thumbUrl: p.thumbUrl || undefined,
+            source: 'pr4y-prop-studio',
+          };
+
+          useBimStore.setState({ families: nextFams });
+          if (typeof st.addElement === 'function') {
+            st.addElement(newEl);
+          } else {
+            useBimStore.setState({ elements: [...(st.elements || []), newEl] });
+          }
+          st.setStatusMessage?.(
+            `Prop "${newEl.name}" diterima dari PR4Y Studio${p.savedToR2 ? ' (Cloudflare R2)' : savedGlbId ? ' (GLB lokal instan)' : ' (fallback family)'}!`
+          );
+        };
+      }
+    } catch {
+      // ignore if BroadcastChannel unavailable
+    }
+
     return () => {
       clearTimeout(debounceTimer);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      if (propChannel) propChannel.close();
+      if (typeof stopVisitorLogger === 'function') stopVisitorLogger();
       if (typeof unsub === 'function') unsub();
     };
   }, []);
@@ -294,17 +429,11 @@ export default function App() {
       <RibbonToolbar />
 
       <main className="relative flex-1 flex min-h-0 min-w-0 overflow-hidden">
-        {viewMode !== 'prop' && <PropertiesPanel />}
+        <PropertiesPanel />
 
         <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
-          {viewMode === 'prop' ? (
-            <PropertyStudioView />
-          ) : (
-            <>
-              {(viewMode === '2d' || viewMode === 'split') && <FloorPlan2D />}
-              {(viewMode === '3d' || viewMode === 'split') && <Viewport3D />}
-            </>
-          )}
+          {(viewMode === '2d' || viewMode === 'split') && <FloorPlan2D />}
+          {(viewMode === '3d' || viewMode === 'split') && <Viewport3D />}
         </div>
 
         <ProjectBrowser />

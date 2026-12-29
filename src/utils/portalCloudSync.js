@@ -7,6 +7,7 @@
  * with ZERO console errors and keeps IndexedDB local auto-save 100% intact.
  */
 import { buildFullProjectPayload } from './projectPersistence.js';
+import { getEditionEntitlements } from '../enterprise/licenseVerifier.js';
 
 const CLIENT_PROJECT_KEY_STORAGE = '3d-pr4y:portal:client-key:v1';
 let sessionChecked = false;
@@ -74,10 +75,115 @@ export async function fetchPortalProjectById(projectId) {
 }
 
 /**
+ * Fetches the signed Pro/Enterprise website license bound to the currently logged-in Portal member.
+ * Fails silently when running standalone/offline or unauthenticated (0 console errors).
+ */
+export async function fetchPortalMemberLicense() {
+  if (typeof window === 'undefined') return { ok: false, skippedReason: 'ssr' };
+  try {
+    const res = await fetch('/api/v1/member/license', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const ct = res.headers?.get?.('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return { ok: false, skippedReason: `http_${res.status}` };
+    }
+    const json = await res.json().catch(() => null);
+    if (!json?.license) {
+      return { ok: false, eligible: Boolean(json?.eligible), skippedReason: json?.signerMissing ? 'signer_missing' : 'no_license' };
+    }
+    return {
+      ok: true,
+      eligible: Boolean(json.eligible),
+      targetTier: json.targetTier || 'pro',
+      license: json.license,
+    };
+  } catch {
+    return { ok: false, skippedReason: 'network' };
+  }
+}
+
+/**
+ * Per-user AI Architect Chat History Sync (Portal Server).
+ * Fails silently with zero console errors when offline or unauthenticated.
+ */
+export async function fetchMemberAiChatHistory() {
+  if (typeof window === 'undefined') return { ok: false, messages: [] };
+  try {
+    const res = await fetch('/api/v1/member/ai-chats', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const ct = res.headers?.get?.('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) return { ok: false, messages: [] };
+    const json = await res.json().catch(() => null);
+    return {
+      ok: Boolean(json?.ok),
+      updatedAt: json?.updatedAt || null,
+      messages: Array.isArray(json?.messages) ? json.messages : [],
+    };
+  } catch {
+    return { ok: false, messages: [] };
+  }
+}
+
+export async function saveMemberAiChatHistory(messages = []) {
+  if (typeof window === 'undefined') return { ok: false };
+  try {
+    // Strip heavy embedded snapshots before sending to JSON chat store (kept locally in Swarm History)
+    const light = (Array.isArray(messages) ? messages : []).slice(-50).map((m) => ({
+      id: String(m.id || ''),
+      role: m.role === 'user' ? 'user' : 'assistant',
+      text: String(m.text || '').slice(0, 12000),
+      isError: m.isError ? true : undefined,
+      specBadge: m.specBadge ? String(m.specBadge).slice(0, 240) : undefined,
+      imageCount: typeof m.imageCount === 'number' ? m.imageCount : undefined,
+      notes: Array.isArray(m.notes) ? m.notes.slice(0, 30).map((n) => String(n).slice(0, 600)) : undefined,
+      resultSummary: m.resultSummary
+        ? {
+            projectName: String(m.resultSummary.projectName || '').slice(0, 200),
+            levels: Number(m.resultSummary.levels || 0),
+            elements: Number(m.resultSummary.elements || 0),
+          }
+        : undefined,
+      swarmHistoryId: m.swarmHistoryId ? String(m.swarmHistoryId).slice(0, 100) : undefined,
+      ts: m.ts ? String(m.ts).slice(0, 64) : undefined,
+    }));
+
+    const res = await fetch('/api/v1/member/ai-chats', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: light }),
+    });
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function clearMemberAiChatHistory() {
+  if (typeof window === 'undefined') return { ok: false };
+  try {
+    const res = await fetch('/api/v1/member/ai-chats', {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
  * Upserts the active project (3D/2D thumbnails + full JSON payload) to Portal server.
  * Never throws; returns { ok, project, skippedReason }.
  */
 export async function syncProjectToPortalServer(state, { thumb3d = '', thumb2d = '', reason = 'autosave', extraAngles = null } = {}) {
+  if (!getEditionEntitlements(state?.licenseInfo).canUseCloudSync) {
+    return { ok: false, skippedReason: 'offline_no_license' };
+  }
   const user = await checkPortalSession(false);
   if (!user) return { ok: false, skippedReason: 'no_session' };
 
@@ -133,6 +239,62 @@ export async function saveAngleShotToPortal(state, imageDataUrl, label = 'Sudut 
     reason: 'angle_shot',
     extraAngles: [angle],
   });
+}
+
+/**
+ * Uploads a .glb/.obj, Shot HD PNG, or .webm Blob directly from browser to Portal's
+ * Cloudflare R2 Multi-Account Pool via short-lived presigned PUT URL (zero secrets in frontend!).
+ * Fails silently when running standalone/offline or when R2 is not configured yet.
+ */
+export async function uploadAssetToPortalR2(fileOrBlob, { filename = 'asset.glb', kind = 'asset', licenseInfo = null } = {}) {
+  if (!getEditionEntitlements(licenseInfo).canUseR2) {
+    return { ok: false, skippedReason: 'r2_requires_pro_or_enterprise_license' };
+  }
+  const user = await checkPortalSession(false);
+  if (!user) return { ok: false, skippedReason: 'no_session' };
+
+  try {
+    const contentType = fileOrBlob?.type || undefined;
+    const sizeBytes = Number(fileOrBlob?.size || 0);
+    if (!sizeBytes) return { ok: false, skippedReason: 'empty_file' };
+
+    const presignRes = await fetch('/api/v1/storage/presign', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: fileOrBlob?.name || filename,
+        contentType,
+        sizeBytes,
+        kind,
+      }),
+    });
+    const ct = presignRes.headers?.get?.('content-type') || '';
+    if (!presignRes.ok || !ct.includes('application/json')) {
+      return { ok: false, skippedReason: `presign_${presignRes.status}` };
+    }
+    const meta = await presignRes.json();
+    if (!meta?.uploadUrl) return { ok: false, skippedReason: 'missing_upload_url' };
+
+    const putRes = await fetch(meta.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': meta.contentType || contentType || 'application/octet-stream' },
+      body: fileOrBlob,
+    });
+    if (!putRes.ok) {
+      return { ok: false, skippedReason: `r2_put_${putRes.status}` };
+    }
+
+    return {
+      ok: true,
+      publicUrl: meta.publicUrl,
+      objectKey: meta.objectKey,
+      accountRefId: meta.accountRefId,
+      bucket: meta.bucket,
+    };
+  } catch {
+    return { ok: false, skippedReason: 'network' };
+  }
 }
 
 /**

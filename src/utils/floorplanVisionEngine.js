@@ -849,3 +849,49 @@ export async function scanVectorFloorplan({
     },
   };
 }
+
+/**
+ * Calls Portal Python CAD Worker (POST /api/v1/ai/cad-analyze) for DXF/PDF vector
+ * parsing, black-background CAD screenshot separation, deskew, and wall coverage audit.
+ * Fails gracefully with { ok: false, fallback: 'browser' } when offline or unavailable.
+ */
+export async function analyzeFloorplanWithPortalCadWorker(
+  file,
+  { widthM = 8, lengthM = 10, wallHeightM = 3.2 } = {}
+) {
+  if (typeof window === 'undefined' || !file) {
+    return { ok: false, fallback: 'browser', error: 'File tidak tersedia.' };
+  }
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('widthM', String(widthM));
+    fd.append('lengthM', String(lengthM));
+    fd.append('wallHeightM', String(wallHeightM));
+
+    const res = await fetch('/api/v1/ai/cad-analyze', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    const ct = res.headers?.get?.('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return { ok: false, fallback: 'browser', error: `HTTP ${res.status}` };
+    }
+    const json = await res.json().catch(() => null);
+    if (!json?.ok) {
+      return {
+        ok: false,
+        fallback: json?.fallback || 'browser',
+        error: json?.error || 'Python CAD worker mengembalikan hasil kosong.',
+      };
+    }
+    return json;
+  } catch (err) {
+    return {
+      ok: false,
+      fallback: 'browser',
+      error: err?.message || 'Tidak terhubung ke Portal Python CAD worker.',
+    };
+  }
+}

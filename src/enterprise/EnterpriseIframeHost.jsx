@@ -6,6 +6,7 @@ import { loadGlbAssetBuffer } from '../utils/glbAssetDb';
 import { saveAngleShotToPortal } from '../utils/portalCloudSync';
 import { render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 import { recordViewportVideoWebm } from '../utils/turntableVideoExporter';
+import { getEditionEntitlements } from './licenseVerifier';
 
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -154,7 +155,7 @@ export default function EnterpriseIframeHost() {
       if (msg.type === 'PR4Y_RECORD_VIDEO') {
         const st = useBimStore.getState();
         setStatusMessage('Merender video preview (.webm) 4.5 detik...');
-        const isProMode = Boolean(st.licenseInfo?.signature && st.licenseInfo?.enterpriseAccess !== false);
+        const isProMode = getEditionEntitlements(st.licenseInfo).proActive;
         recordViewportVideoWebm({
           captureDataUrlFn: () =>
             typeof window.__PR4Y_REQUEST_ENTERPRISE_CAPTURE__ === 'function'

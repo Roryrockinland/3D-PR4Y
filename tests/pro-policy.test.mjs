@@ -5,7 +5,7 @@ import {
   recordVideoRenderUsed,
   DAILY_FREE_VIDEO_LIMIT,
 } from '../src/utils/videoQuota.js';
-import { generateProjectViaAi } from '../src/utils/aiArchitectRouter.js';
+import { AI_PROVIDERS } from '../src/utils/aiArchitectRouter.js';
 
 function createMemStorage() {
   const map = new Map();
@@ -16,7 +16,7 @@ function createMemStorage() {
   };
 }
 
-test('videoQuota allows 1 video render per day for non-Pro / other APIs and resets next day', () => {
+test('videoQuota allows 1 video render per day for non-Pro and resets next day', () => {
   const store = createMemStorage();
   const day1 = new Date('2026-12-27T09:00:00Z');
   const day2 = new Date('2026-12-28T09:00:00Z');
@@ -29,7 +29,6 @@ test('videoQuota allows 1 video render per day for non-Pro / other APIs and rese
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.remaining, 0);
 
-  // Next calendar day resets automatically
   const nextDay = canRenderVideoNow({ isProMode: false, storage: store, now: day2 });
   assert.equal(nextDay.allowed, true);
   assert.equal(nextDay.remaining, 1);
@@ -47,16 +46,10 @@ test('videoQuota grants unlimited video renders in Mode Pro', () => {
   assert.equal(proCheck.unlimited, true);
 });
 
-test('generateProjectViaAi blocks non-NVIDIA-NIM providers when isProMode is true', async () => {
-  for (const provider of ['gemini', 'claude', 'openai', 'proxy']) {
-    await assert.rejects(
-      () =>
-        generateProjectViaAi({
-          config: { provider, apiKey: 'test-key-not-real', model: 'm' },
-          prompt: 'Rumah 8x6m',
-          isProMode: true,
-        }),
-      /NVIDIA NIM/i
-    );
+test('AI_PROVIDERS exposes all active providers unlocked across modes (NVIDIA NIM removed for local testing)', () => {
+  const ids = AI_PROVIDERS.map((p) => p.id);
+  for (const required of ['portal_hosted', 'gemini', 'claude', 'openai', 'proxy']) {
+    assert.ok(ids.includes(required), `Missing provider: ${required}`);
   }
+  assert.ok(!ids.includes('nvidia_nim'), 'nvidia_nim should be removed during local testing');
 });

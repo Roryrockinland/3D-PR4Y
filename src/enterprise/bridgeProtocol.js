@@ -4,6 +4,8 @@
  * Guarantees 1:1 geometry parity across 3D Biasa, V-Ray, WebGL2 Enterprise, and WebGPU Viewer.
  */
 
+import { calculateElementQuantity } from '../utils/rabCalculator';
+
 export const BRIDGE_MSG = {
   // Core -> Viewer
   INIT: 'PR4Y_INIT',
@@ -25,13 +27,36 @@ export const BRIDGE_MSG = {
 export const BRIDGE_PROTOCOL_VERSION = '1.0';
 
 export function buildProjectSnapshotPayload(state) {
+  const elements = state.elements || [];
+  const levels = state.levels || [];
+  const materials = state.materials || {};
+  const families = state.families || [];
+  const rabById = {};
+  let rabTotal = 0;
+  for (const el of elements) {
+    if (!el?.id) continue;
+    try {
+      const q = calculateElementQuantity(el, elements, materials, families, levels);
+      const cost = Math.round(Number(q?.totalCost) || 0);
+      rabById[el.id] = {
+        totalCost: cost,
+        quantity: Number((Number(q?.quantity) || 0).toFixed(1)),
+        unit: q?.unit || '',
+      };
+      rabTotal += cost;
+    } catch {
+      // skip unmeasurable helper element
+    }
+  }
   return {
     protocolVersion: BRIDGE_PROTOCOL_VERSION,
     timestamp: Date.now(),
-    elements: state.elements || [],
-    levels: state.levels || [],
-    materials: state.materials || {},
-    families: state.families || [],
+    elements,
+    levels,
+    materials,
+    families,
+    rabById,
+    rabTotal,
     activeLevel: state.activeLevel || 'L1',
     selectedId: state.selectedId || null,
     selectedIds: state.selectedIds || [],

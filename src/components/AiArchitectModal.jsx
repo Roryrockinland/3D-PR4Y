@@ -7,7 +7,14 @@ import { useBimStore } from '../store/useBimStore';
 import { useAiBuildStore } from '../store/useAiBuildStore';
 import { useT } from '../utils/i18n';
 import { buildFullProjectPayload } from '../utils/projectPersistence';
-import { getOfflineAiEntitlement } from '../enterprise/licenseVerifier';
+import { getEditionEntitlements, getOfflineAiEntitlement } from '../enterprise/licenseVerifier';
+import PlanTo3dAutoDesignerTab from './PlanTo3dAutoDesignerTab';
+import VideoTo3dRoomTab from './VideoTo3dRoomTab';
+import AiMiniPlanPreview from './AiMiniPlanPreview';
+import {
+  buildFallbackTemplateProject,
+  runUnifiedAiQualityGate,
+} from '../engine/aiBlueprintEngine';
 import {
   AI_PROVIDERS,
   loadAiConfig,
@@ -15,7 +22,14 @@ import {
   generateProjectViaAi,
   buildOfflineAiSampleProject,
   applyOfflineRevisionPrompt,
+  fetchPortalHostedModels,
 } from '../utils/aiArchitectRouter';
+import {
+  checkPortalSession,
+  clearMemberAiChatHistory,
+  fetchMemberAiChatHistory,
+  saveMemberAiChatHistory,
+} from '../utils/portalCloudSync';
 
 const IMAGE_TAGS = ['Denah L1', 'Denah L2', 'Tampak / Atap', 'Catatan Bahan'];
 const MAX_IMAGES = 6;
@@ -75,23 +89,53 @@ function makeWelcomeMessage() {
   };
 }
 
+const AI_CHAT_STORAGE_PREFIX = 'pr4y_ai_chat_history_v2:';
+
+function getChatStorageKey(userKey = 'local') {
+  const safe = String(userKey || 'local').toLowerCase().replace(/[^a-z0-9@._-]+/g, '_');
+  return `${AI_CHAT_STORAGE_PREFIX}${safe}`;
+}
+
+function loadSavedChatMessages(userKey = 'local') {
+  if (typeof window === 'undefined') return [makeWelcomeMessage()];
+  try {
+    const raw =
+      window.localStorage.getItem(getChatStorageKey(userKey)) ||
+      (userKey === 'local' ? window.localStorage.getItem('pr4y_ai_chat_history_v1') : null);
+    if (!raw) return [makeWelcomeMessage()];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed.slice(-50);
+  } catch { /* ignore */ }
+  return [makeWelcomeMessage()];
+}
+
 export default function AiArchitectModal() {
   const isOpen = useBimStore((s) => Boolean(s.commercialModals?.aiArchitect));
   const setCommercialModal = useBimStore((s) => s.setCommercialModal);
   const loadFullProjectState = useBimStore((s) => s.loadFullProjectState);
+  const workspaceElementsCount = useBimStore((s) => (s.elements || []).length);
+  const selectedElement = useBimStore((s) => s.elements.find((el) => el.id === s.selectedId) || null);
+  const siteConfig = useBimStore((s) => s.budgetConfig?.siteConfig || null);
   const licenseInfo = useBimStore((s) => s.licenseInfo);
-  const isProMode = Boolean(licenseInfo?.signature && licenseInfo?.enterpriseAccess !== false);
+  const isProMode = getEditionEntitlements(licenseInfo).proActive;
+  const buildHistory = useAiBuildStore((s) => s.buildHistory || []);
+  const replayHistoryItem = useAiBuildStore((s) => s.replayHistoryItem);
+  const saveBuildSnapshotToHistory = useAiBuildStore((s) => s.saveBuildSnapshotToHistory);
+  const deleteBuildHistoryItem = useAiBuildStore((s) => s.deleteBuildHistoryItem);
+  const showSwarmHud = useAiBuildStore((s) => s.showHud);
   const { t } = useT();
 
-  const [config, setConfig] = useState(() => {
-    const loaded = loadAiConfig();
-    if (licenseInfo?.signature && licenseInfo?.enterpriseAccess !== false && loaded.provider !== 'nvidia_nim') {
-      const nim = AI_PROVIDERS.find((p) => p.id === 'nvidia_nim');
-      return { ...loaded, provider: 'nvidia_nim', model: nim?.defaultModel || 'meta/llama-3.2-11b-vision-instruct' };
-    }
-    return loaded;
-  });
+  const [config, setConfig] = useState(() => loadAiConfig());
+  const [portalModels, setPortalModels] = useState([]);
+  const [portalMockMode, setPortalMockMode] = useState(false);
+  const [portalLoggedIn, setPortalLoggedIn] = useState(false);
+  const [portalUserKey, setPortalUserKey] = useState('local');
+  const [portalHostedAllowed, setPortalHostedAllowed] = useState(false);
+  const [chatHydrated, setChatHydrated] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showSwarmRecordings, setShowSwarmRecordings] = useState(false);
+  const [showPlanTo3d, setShowPlanTo3d] = useState(false);
+  const [showVideoTo3d, setShowVideoTo3d] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [prompt, setPrompt] = useState('');
   const [scaleWidthM, setScaleWidthM] = useState(8);
@@ -99,8 +143,10 @@ export default function AiArchitectModal() {
   const [floorCount, setFloorCount] = useState(1);
   const [buildingShape, setBuildingShape] = useState('minimalis');
   const [roofStyle, setRoofStyle] = useState('auto');
+  const [budgetTargetJt, setBudgetTargetJt] = useState(0);
   const [images, setImages] = useState([]);
-  const [chatMessages, setChatMessages] = useState(() => [makeWelcomeMessage()]);
+  const [chatMessages, setChatMessages] = useState(() => loadSavedChatMessages());
+  const [workMode, setWorkMode] = useState('continue'); // 'continue' | 'new'
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [previewResult, setPreviewResult] = useState(null);
@@ -114,29 +160,104 @@ export default function AiArchitectModal() {
   const invalidate = () => { revision.current += 1; previewProjectRef.current = null; setPreviewResult(null); };
 
   useEffect(() => {
-    if (!isOpen) { revision.current += 1; setPreviewResult(null); }
+    if (!isOpen) { revision.current += 1; setPreviewResult(null); return; }
+    // Auto-sync land width/depth straight from the active project's Site Blueprint (`siteConfig`)!
+    const stBudget = useBimStore.getState().budgetConfig || {};
+    const sc = stBudget.siteConfig || null;
+    if (sc && Number(sc.widthM) > 0 && Number(sc.depthM) > 0) {
+      setScaleWidthM(Number(sc.widthM));
+      setLandLengthM(Number(sc.depthM));
+    } else if (Number(stBudget.buildingLength) > 0 && Number(stBudget.buildingWidth) > 0) {
+      setScaleWidthM(Number(stBudget.buildingLength));
+      setLandLengthM(Number(stBudget.buildingWidth));
+    }
+    let alive = true;
+    Promise.all([checkPortalSession(false), fetchPortalHostedModels()]).then(async ([user, host]) => {
+      if (!alive) return;
+      const uKey = user?.id || user?.email || 'local';
+      setPortalUserKey(uKey);
+      setPortalLoggedIn(Boolean(user));
+      setPortalModels(host.models || []);
+      setPortalMockMode(Boolean(host.mockMode));
+      setPortalHostedAllowed(Boolean(host.hostedAiAllowed));
+
+      // Load per-user chat history (Portal server if logged in, else per-user localStorage)
+      const localMsgs = loadSavedChatMessages(uKey);
+      if (user) {
+        const srv = await fetchMemberAiChatHistory();
+        if (alive && srv?.ok && srv.messages.length > 0) {
+          setChatMessages(srv.messages.slice(-50));
+          try {
+            window.localStorage.setItem(getChatStorageKey(uKey), JSON.stringify(srv.messages.slice(-50)));
+          } catch { /* ignore */ }
+        } else if (alive) {
+          setChatMessages(localMsgs);
+        }
+      } else {
+        setChatMessages(localMsgs);
+      }
+      if (alive) setChatHydrated(true);
+      if (user && host.available && host.hostedAiAllowed) {
+        const defModel = host.models.find((m) => m.isDefault) || host.models[0];
+        setConfig((prev) => {
+          if (prev.provider === 'portal_hosted' || !String(prev.apiKey || '').trim()) {
+            return {
+              ...prev,
+              provider: 'portal_hosted',
+              model: defModel?.slug || prev.model || 'default',
+            };
+          }
+          return prev;
+        });
+      } else {
+        setConfig((prev) => {
+          if (prev.provider === 'portal_hosted') {
+            return {
+              ...prev,
+              provider: 'gemini',
+              model: 'gemini-2.5-flash',
+            };
+          }
+          return prev;
+        });
+      }
+    });
+    return () => { alive = false; };
   }, [isOpen]);
 
-  // Mode Pro (Enterprise) strictly uses NVIDIA NIM only
   useEffect(() => {
-    if (isProMode && config.provider !== 'nvidia_nim') {
-      const nim = AI_PROVIDERS.find((p) => p.id === 'nvidia_nim');
-      setConfig((prev) => ({
-        ...prev,
-        provider: 'nvidia_nim',
-        model: nim?.defaultModel || 'meta/llama-3.2-11b-vision-instruct',
-      }));
+    if (!chatHydrated) return;
+    try {
+      window.localStorage.setItem(getChatStorageKey(portalUserKey), JSON.stringify(chatMessages.slice(-50)));
+    } catch { /* ignore */ }
+    if (portalLoggedIn) {
+      saveMemberAiChatHistory(chatMessages.slice(-50)).catch(() => {});
     }
-  }, [isProMode, config.provider]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages, busy, chatHydrated, portalUserKey, portalLoggedIn]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages, busy]);
+    if (isOpen) {
+      setWorkMode(workspaceElementsCount > 0 ? 'continue' : 'new');
+    }
+  }, [isOpen, workspaceElementsCount]);
 
   if (!isOpen) return null;
 
+  const hasHostedAccess = Boolean(portalLoggedIn && portalHostedAllowed && portalModels.length > 0);
+  const byokProviders = AI_PROVIDERS.filter((p) => p.id !== 'portal_hosted');
+  const activeHostedModel = hasHostedAccess
+    ? portalModels.find((m) => m.slug === config.model) || portalModels[0]
+    : null;
+  const activeProviderLabel =
+    config.provider === 'portal_hosted' && activeHostedModel
+      ? activeHostedModel.displayName
+      : config.provider.toUpperCase();
+
   const isAiConfigured =
-    config.provider === 'proxy'
+    config.provider === 'portal_hosted'
+      ? hasHostedAccess
+      : config.provider === 'proxy'
       ? Boolean(String(config.proxyUrl || '').trim() && String(config.apiKey || '').trim())
       : Boolean(String(config.apiKey || '').trim());
 
@@ -154,6 +275,18 @@ export default function AiArchitectModal() {
   const handleSaveSettings = () => {
     setErrorMsg('');
     setSettingsSavedMsg('');
+    if (config.provider === 'portal_hosted') {
+      if (!portalHostedAllowed) {
+        setErrorMsg(
+          'API Hosted AI dari Admin Panel hanya untuk member Pro & Enterprise. Pilih provider BYOK dan masukkan API key pribadi Anda.'
+        );
+        return;
+      }
+      saveAiConfig({ ...config, apiKey: '' });
+      setSettingsSavedMsg(`${activeHostedModel?.displayName || 'AI'} siap langsung digunakan.`);
+      setShowSettings(false);
+      return;
+    }
     if (config.provider === 'proxy') {
       if (!String(config.proxyUrl || '').trim()) {
         setErrorMsg('URL Custom Proxy Server wajib diisi.');
@@ -216,7 +349,16 @@ export default function AiArchitectModal() {
       setErrorMsg('Ketik deskripsi bangunan di kolom chat atau unggah gambar denah terlebih dahulu.');
       return;
     }
-    const prevResult = previewResult;
+    if (config.provider === 'portal_hosted' && !portalHostedAllowed) {
+      setErrorMsg(
+        'API Hosted AI dari Admin Panel hanya tersedia untuk member Pro & Enterprise. Untuk akun Free, silakan pilih provider BYOK (Gemini / OpenAI / Claude / Custom Proxy) dan masukkan API key pribadi Anda.'
+      );
+      setShowSettings(true);
+      return;
+    }
+    const liveSnapshot = buildFullProjectPayload(useBimStore.getState()).data;
+    const isContinuing = workMode === 'continue' && (liveSnapshot?.elements?.length || 0) > 0;
+    const prevResult = isContinuing ? (previewResult || liveSnapshot) : previewResult;
     const prevHistory = chatMessages.filter((m) => m.id !== 'msg-welcome');
     invalidate();
     const currentRevision = revision.current;
@@ -249,19 +391,31 @@ export default function AiArchitectModal() {
         roofStyle,
         chatHistory: prevHistory,
         previousProject: prevResult,
+        selectedElement: isContinuing ? selectedElement : null,
+        continueMode: isContinuing,
+        siteConfig,
+        budgetTargetIdr: Number(budgetTargetJt) > 0 ? Number(budgetTargetJt) * 1_000_000 : 0,
         isProMode,
       });
       if (revision.current === currentRevision) {
         previewProjectRef.current = projectBefore;
         setPreviewResult(res);
+        const savedSwarmId = saveBuildSnapshotToHistory({
+          projectName: res.projectName,
+          levels: res.levels,
+          elements: res.elements,
+        });
         setChatMessages((prev) => [
           ...prev,
           {
             id: 'a-' + Date.now(),
             role: 'assistant',
-            text: `Rancangan "${res.projectName}" siap (${res.levels.length} level, ${res.elements.length} elemen BIM). Silakan tinjau catatan di bawah lalu klik "Bangun ke 3D-PR4Y", atau ketik revisi jika ada perubahan.`,
+            text: `Rancangan "${res.projectName}" siap (${res.levels.length} level, ${res.elements.length} elemen BIM). Gunakan tombol di bawah pesan ini untuk menerapkan atau memutar ulang animasi 3D Swarm kapan saja.`,
             notes: res.civilNotes || [],
             resultSummary: { projectName: res.projectName, levels: res.levels.length, elements: res.elements.length },
+            layoutScore: res.layoutScore ? { score: res.layoutScore.score, grade: res.layoutScore.grade } : undefined,
+            swarmHistoryId: savedSwarmId || undefined,
+            ts: new Date().toISOString(),
           },
         ]);
       }
@@ -297,8 +451,13 @@ export default function AiArchitectModal() {
       validateSpecs();
       const activeSnapshot = buildFullProjectPayload(useBimStore.getState()).data;
       previewProjectRef.current = JSON.stringify(activeSnapshot);
-      const isRevisionPrompt = /(ubah|ganti|geser|hapus|hilangkan|cat|acian|bata ekspos|tinggi)/i.test(promptToUse) && activeSnapshot?.elements?.length > 2;
-      const revised = isRevisionPrompt ? applyOfflineRevisionPrompt(activeSnapshot, promptToUse) : null;
+      const isRevisionPrompt =
+        workMode === 'continue' ||
+        /(ubah|ganti|geser|hapus|hilangkan|cat|acian|bata ekspos|tinggi|betul|perbaik|lengkap|rapik|tambah|fix|fill)/i.test(promptToUse);
+      const revised =
+        isRevisionPrompt && activeSnapshot?.elements?.length > 0
+          ? applyOfflineRevisionPrompt(activeSnapshot, promptToUse, selectedElement?.id || null)
+          : null;
       const res = revised || buildOfflineAiSampleProject(promptToUse, scaleWidthM, {
         landWidthM: scaleWidthM,
         landLengthM,
@@ -307,6 +466,11 @@ export default function AiArchitectModal() {
         roofStyle,
       });
       setPreviewResult(res);
+      const savedSwarmId = saveBuildSnapshotToHistory({
+        projectName: res.projectName,
+        levels: res.levels,
+        elements: res.elements,
+      });
       setChatMessages((prev) => [
         ...prev,
         {
@@ -314,6 +478,7 @@ export default function AiArchitectModal() {
           role: 'user',
           text: promptToUse,
           specBadge: `${scaleWidthM}×${landLengthM}m • ${floorCount} Lt • ${currentShapeLabel} (Demo Offline)`,
+          ts: new Date().toISOString(),
         },
         {
           id: 'a-' + (Date.now() + 1),
@@ -321,6 +486,8 @@ export default function AiArchitectModal() {
           text: `Demo offline "${res.projectName}" dibuat (${res.levels.length} level, ${res.elements.length} elemen dasar).`,
           notes: res.civilNotes || [],
           resultSummary: { projectName: res.projectName, levels: res.levels.length, elements: res.elements.length },
+          swarmHistoryId: savedSwarmId || undefined,
+          ts: new Date().toISOString(),
         },
       ]);
     } catch (err) { setErrorMsg(err?.message || 'Gagal membuat demo.'); }
@@ -330,7 +497,47 @@ export default function AiArchitectModal() {
     invalidate();
     setErrorMsg('');
     setPrompt('');
-    setChatMessages([makeWelcomeMessage()]);
+    const reset = [makeWelcomeMessage()];
+    setChatMessages(reset);
+    try { window.localStorage.removeItem(getChatStorageKey(portalUserKey)); } catch { /* ignore */ }
+    if (portalLoggedIn) clearMemberAiChatHistory().catch(() => {});
+  };
+
+  const handleReplayFromChat = (msg, { autoPlay = true } = {}) => {
+    const histItem = msg?.swarmHistoryId
+      ? buildHistory.find((h) => h.id === msg.swarmHistoryId)
+      : msg?.resultSummary
+      ? buildHistory.find((h) => h.projectName === msg.resultSummary.projectName)
+      : null;
+
+    if (!histItem?.payload?.elements?.length) {
+      // Fallback: replay last available workspace/history build cleanly
+      const fallback = buildHistory[0];
+      if (!fallback?.payload?.elements?.length) {
+        setErrorMsg('Rekaman 3D untuk pesan ini belum tersedia di perangkat ini. Klik Generate ulang untuk menyimpan snapshot baru.');
+        return;
+      }
+      const base = buildFullProjectPayload(useBimStore.getState());
+      base.data.levels = fallback.payload.levels;
+      base.data.activeLevel = fallback.payload.levels[0]?.id || 'L1';
+      base.data.elements = fallback.payload.elements;
+      base.data.budgetConfig.projectName = fallback.projectName;
+      if (autoPlay) base.data.viewMode = 'split';
+      loadFullProjectState(base, `AI Chat: ${fallback.projectName}`);
+      setCommercialModal('aiArchitect', false);
+      if (autoPlay) replayHistoryItem(fallback.id);
+      return;
+    }
+
+    const base = buildFullProjectPayload(useBimStore.getState());
+    base.data.levels = histItem.payload.levels;
+    base.data.activeLevel = histItem.payload.levels[0]?.id || 'L1';
+    base.data.elements = histItem.payload.elements;
+    base.data.budgetConfig.projectName = histItem.projectName;
+    if (autoPlay) base.data.viewMode = 'split';
+    loadFullProjectState(base, `AI Chat: ${histItem.projectName}`);
+    setCommercialModal('aiArchitect', false);
+    if (autoPlay) replayHistoryItem(histItem.id);
   };
 
   const executeApplyToWorkspace = () => {
@@ -342,11 +549,16 @@ export default function AiArchitectModal() {
       return;
     }
     try {
-      const payload = buildFullProjectPayload(useBimStore.getState());
+      const curState = useBimStore.getState();
+      const payload = buildFullProjectPayload(curState);
       payload.data.levels = previewResult.levels;
       payload.data.activeLevel = previewResult.levels[0].id;
       payload.data.elements = previewResult.elements;
       payload.data.budgetConfig.projectName = previewResult.projectName;
+      // Keep the user's configured land shape & road position locked in place!
+      if (curState.budgetConfig?.siteConfig) {
+        payload.data.budgetConfig.siteConfig = curState.budgetConfig.siteConfig;
+      }
       if (animateLiveBuild) {
         // Otomatis switch ke Split 2D + 3D agar proses pembangunan tampil di kedua view sekaligus!
         payload.data.viewMode = 'split';
@@ -408,8 +620,52 @@ export default function AiArchitectModal() {
                   : 'bg-amber-950/70 border-amber-500/50 text-amber-300')
               }
             >
-              {isAiConfigured ? config.provider.toUpperCase() + ' siap' : 'Setup AI dulu'}
+              {isAiConfigured ? activeProviderLabel + ' siap' : 'Setup AI dulu'}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setShowPlanTo3d((v) => !v);
+                setShowVideoTo3d(false);
+                setShowSwarmRecordings(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border transition ${
+                showPlanTo3d
+                  ? 'bg-cyan-600/35 border-cyan-400 text-cyan-100'
+                  : 'bg-slate-800 hover:bg-slate-700 border-cyan-500/45 text-cyan-200'
+              }`}
+              title="Plan → 3D Auto Designer (Python CAD Worker + Auto-Furnishing + MEP + Audit)"
+            >
+              <Sparkles size={12} /> Plan → 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowVideoTo3d((v) => !v);
+                setShowPlanTo3d(false);
+                setShowSwarmRecordings(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border transition ${
+                showVideoTo3d
+                  ? 'bg-amber-600/35 border-amber-400 text-amber-100'
+                  : 'bg-slate-800 hover:bg-slate-700 border-amber-500/45 text-amber-200'
+              }`}
+              title="Video → 3D Room (Semua Mode • Skala Nyata + Evidence Report + Redesign)"
+            >
+              <Play size={12} /> Video → 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSwarmRecordings((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                showSwarmRecordings
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/35'
+              }`}
+              title="Lihat rekaman animasi AI Swarm yang tersimpan agar tidak hilang saat banner ditutup"
+            >
+              <RotateCcw size={12} /> Rekaman ({buildHistory.length})
+            </button>
             <button
               type="button"
               onClick={() => { setShowSettings((v) => !v); setSettingsSavedMsg(''); }}
@@ -429,51 +685,186 @@ export default function AiArchitectModal() {
 
         {/* Body */}
         <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 text-xs min-h-0">
+          {/* Plan -> 3D Auto Designer (Pro / Enterprise / Local Dev) */}
+          {showPlanTo3d && (
+            <PlanTo3dAutoDesignerTab
+              onCloseModal={() => setCommercialModal('aiArchitect', false)}
+            />
+          )}
+
+          {/* Video -> 3D Room (All Modes — Pro/Enterprise Graphics Prioritized) */}
+          {showVideoTo3d && (
+            <VideoTo3dRoomTab
+              onCloseModal={() => setCommercialModal('aiArchitect', false)}
+            />
+          )}
+
+          {/* Rekaman AI Swarm Tersimpan */}
+          {showSwarmRecordings && (
+            <div className="p-3 rounded-xl bg-slate-950 border border-emerald-600/45 space-y-2 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-emerald-300">
+                  Rekaman AI Swarm Tersimpan ({buildHistory.length}/5)
+                </span>
+                {buildHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      showSwarmHud();
+                      setCommercialModal('aiArchitect', false);
+                    }}
+                    className="text-[10px] font-bold text-cyan-300 hover:underline"
+                  >
+                    Tampilkan Banner Swarm
+                  </button>
+                )}
+              </div>
+              {buildHistory.length === 0 ? (
+                <p className="text-[10.5px] text-slate-400">
+                  Belum ada rekaman AI Swarm. Jalankan &quot;Bangun ke 3D-PR4Y&quot; untuk menyimpan rekaman replay otomatis di browser.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {buildHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate text-[11px]">{item.projectName}</div>
+                        <div className="text-[9.5px] text-slate-400 font-mono">
+                          {item.elementCount} elemen • {item.levelCount} Lt •{' '}
+                          {new Date(item.savedAt).toLocaleString('id-ID', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base = buildFullProjectPayload(useBimStore.getState());
+                            loadFullProjectState(
+                              {
+                                ...base,
+                                data: {
+                                  ...base.data,
+                                  levels: item.payload.levels,
+                                  elements: item.payload.elements,
+                                  budgetConfig: {
+                                    ...base.data.budgetConfig,
+                                    projectName: item.projectName,
+                                    initialized: true,
+                                  },
+                                },
+                              },
+                              `Replay AI: ${item.projectName}`
+                            );
+                            replayHistoryItem(item.id);
+                            setCommercialModal('aiArchitect', false);
+                          }}
+                          className="px-2 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center gap-1"
+                        >
+                          <Play size={10} /> Replay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteBuildHistoryItem(item.id)}
+                          className="p-1 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
+                          title="Hapus rekaman ini"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Provider Settings Panel */}
           {showSettings && (
             <div className="p-3 rounded-xl bg-slate-950 border border-cyan-700/50 space-y-2.5 shrink-0">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className={config.provider === 'portal_hosted' && hasHostedAccess ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 md:grid-cols-2 gap-2'}>
                 <div>
                   <label className="text-[10px] text-slate-400 block mb-1">
-                    Provider Model AI{' '}
-                    {isProMode ? (
-                      <span className="text-emerald-300 font-bold">(Mode Pro: khusus NVIDIA NIM)</span>
+                    {hasHostedAccess ? 'Pilih AI' : 'Provider Model AI'}{' '}
+                    {isProMode || hasHostedAccess ? (
+                      <span className="text-emerald-300 font-semibold">
+                        {hasHostedAccess ? '(Langsung pakai • Tanpa API key)' : '(Semua provider terbuka • Video unlimited)'}
+                      </span>
                     ) : (
-                      <span className="text-amber-300 font-semibold">(API selain Pro: 1 render video/hari)</span>
+                      <span className="text-amber-300 font-semibold">(Non-Pro: 1 render video/hari)</span>
                     )}
                   </label>
                   <select
-                    value={isProMode ? 'nvidia_nim' : config.provider}
+                    value={
+                      config.provider === 'portal_hosted' && hasHostedAccess
+                        ? `hosted:${activeHostedModel?.slug || config.model}`
+                        : config.provider
+                    }
                     onChange={(e) => {
-                      if (isProMode && e.target.value !== 'nvidia_nim') return;
-                      const found = AI_PROVIDERS.find((p) => p.id === e.target.value);
+                      const val = e.target.value;
                       invalidate();
-                      setConfig({ ...config, provider: e.target.value, model: found?.defaultModel || config.model });
+                      if (val.startsWith('hosted:')) {
+                        const slug = val.slice('hosted:'.length);
+                        setConfig({ ...config, provider: 'portal_hosted', model: slug, apiKey: '' });
+                        return;
+                      }
+                      const found = byokProviders.find((p) => p.id === val);
+                      setConfig({ ...config, provider: val, model: found?.defaultModel || config.model });
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
                   >
-                    {AI_PROVIDERS.map((p) => (
-                      <option
-                        key={p.id}
-                        value={p.id}
-                        disabled={isProMode && p.id !== 'nvidia_nim'}
-                      >
-                        {p.name}
-                        {isProMode && p.id !== 'nvidia_nim' ? ' (Nonaktif di Mode Pro)' : ''}
-                      </option>
-                    ))}
+                    {hasHostedAccess ? (
+                      <>
+                        <optgroup label="AI Siap Pakai (Pro & Enterprise)">
+                          {portalModels.map((m) => (
+                            <option key={m.slug} value={`hosted:${m.slug}`}>
+                              {m.displayName}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="API Key Pribadi (Opsional)">
+                          {byokProviders.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      byokProviders.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
-                <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Nama Model</label>
-                  <input
-                    type="text"
-                    value={config.model}
-                    onChange={(e) => { invalidate(); setConfig({ ...config, model: e.target.value }); }}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
-                  />
-                </div>
+                {!(config.provider === 'portal_hosted' && hasHostedAccess) && (
+                  <div>
+                    <label className="text-[10px] text-slate-400 block mb-1">Nama Model</label>
+                    <input
+                      type="text"
+                      value={config.model}
+                      onChange={(e) => { invalidate(); setConfig({ ...config, model: e.target.value }); }}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    />
+                  </div>
+                )}
               </div>
+
+              {config.provider === 'portal_hosted' && hasHostedAccess && activeHostedModel && (
+                <div className="p-2.5 rounded-lg border bg-emerald-950/35 border-emerald-500/40 text-[10.5px] leading-snug text-emerald-100">
+                  <strong>{activeHostedModel.displayName}</strong> siap langsung digunakan — tidak perlu mengisi API key
+                  atau pengaturan tambahan{portalMockMode ? ' (mode uji lokal aktif)' : ''}.
+                </div>
+              )}
 
               {config.provider === 'proxy' && (
                 <div className="space-y-2">
@@ -529,65 +920,11 @@ export default function AiArchitectModal() {
                 </div>
               )}
 
-              {config.provider === 'nvidia_nim' && (
-                <div className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-500/45 space-y-2 text-[10.5px]">
-                  <div className="font-bold text-emerald-300 flex items-center justify-between gap-2 flex-wrap">
-                    <span>Panduan API Key NVIDIA NIM (Gratis untuk Developer)</span>
-                    <a
-                      href="https://build.nvidia.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-cyan-300 underline hover:text-cyan-200 font-mono"
-                    >
-                      build.nvidia.com ↗
-                    </a>
-                  </div>
-                  <ol className="list-decimal list-inside space-y-0.5 text-slate-200 leading-snug">
-                    <li>Buka <strong>build.nvidia.com</strong> dan login / daftar akun gratis <strong>NVIDIA Developer</strong>.</li>
-                    <li>Pilih model (contoh Vision untuk baca denah: <code className="text-emerald-200">meta/llama-3.2-11b-vision-instruct</code>, atau teks cepat: <code className="text-emerald-200">meta/llama-3.3-70b-instruct</code>).</li>
-                    <li>Klik tombol <strong>Get API Key</strong> → <strong>Generate Key</strong> di halaman model atau menu profil kanan atas.</li>
-                    <li>Salin API key berawalan <code className="text-amber-300">nvapi-...</code> lalu tempel ke kolom API Key di bawah (disimpan lokal di browser Anda, tidak diunggah ke repo).</li>
-                  </ol>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { label: 'Llama 3.2 Vision', model: 'meta/llama-3.2-11b-vision-instruct' },
-                        { label: 'Llama 3.3 70B', model: 'meta/llama-3.3-70b-instruct' },
-                        { label: 'DeepSeek V3', model: 'deepseek-ai/deepseek-v3.1' },
-                      ].map((preset) => (
-                        <button
-                          key={preset.model}
-                          type="button"
-                          onClick={() => { invalidate(); setConfig({ ...config, model: preset.model }); }}
-                          className={`px-2 py-0.5 rounded border text-[9.5px] font-mono ${
-                            config.model === preset.model
-                              ? 'bg-emerald-600/40 border-emerald-400 text-emerald-100'
-                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-emerald-500/60'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                    <label className="flex items-center gap-1.5 text-emerald-300 cursor-pointer select-none text-[10px]">
-                      <input
-                        type="checkbox"
-                        checked={config.useDevProxy !== false}
-                        onChange={(e) => { invalidate(); setConfig({ ...config, useDevProxy: e.target.checked }); }}
-                        className="accent-emerald-400"
-                      />
-                      <span>Proxy Dev Lokal (anti-CORS)</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-
+              {config.provider !== 'portal_hosted' && (
               <div>
                 <label className="text-[10px] text-slate-300 block mb-1">
                   {config.provider === 'proxy'
                     ? 'API Key Custom Proxy Server '
-                    : config.provider === 'nvidia_nim'
-                    ? 'API Key NVIDIA NIM (nvapi-...) '
                     : 'API Key Provider '}
                   <span className="text-rose-400">*</span>
                 </label>
@@ -599,28 +936,33 @@ export default function AiArchitectModal() {
                   placeholder={
                     config.provider === 'proxy'
                       ? 'Wajib diisi — dikirim ke Custom Proxy Server (disimpan lokal di browser)'
-                      : config.provider === 'nvidia_nim'
-                      ? 'Tempel API Key dari build.nvidia.com (awalan nvapi-)'
                       : 'Wajib diisi — disimpan lokal di browser Anda, tidak di-hardcode'
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
                 />
               </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <label className="flex items-center gap-1.5 text-[10px] text-amber-300/95 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(config.sessionOnlyKey)}
-                    onChange={(e) => setConfig({ ...config, sessionOnlyKey: e.target.checked })}
-                    className="accent-amber-400"
-                  />
-                  <span>
-                    {config.sessionOnlyKey
-                      ? 'API key hanya di sesi ini (sessionStorage — aman perangkat bersama)'
-                      : 'Simpan hanya untuk sesi ini (sessionStorage, lebih aman)'}
+                {config.provider === 'portal_hosted' && hasHostedAccess ? (
+                  <span className="text-[10px] text-emerald-300/90">
+                    Cukup pilih nama AI lalu klik Simpan — siap langsung dipakai.
                   </span>
-                </label>
+                ) : (
+                  <label className="flex items-center gap-1.5 text-[10px] text-amber-300/95 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config.sessionOnlyKey)}
+                      onChange={(e) => setConfig({ ...config, sessionOnlyKey: e.target.checked })}
+                      className="accent-amber-400"
+                    />
+                    <span>
+                      {config.sessionOnlyKey
+                        ? 'API key hanya di sesi ini (sessionStorage — aman perangkat bersama)'
+                        : 'Simpan hanya untuk sesi ini (sessionStorage, lebih aman)'}
+                    </span>
+                  </label>
+                )}
                 <button
                   type="button"
                   onClick={handleSaveSettings}
@@ -637,6 +979,73 @@ export default function AiArchitectModal() {
               <CheckCircle2 size={13} /> {settingsSavedMsg}
             </div>
           )}
+
+          {/* Mode Lanjutkan Proyek Aktif vs Buat Baru */}
+          <div className="p-2 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWorkMode('continue')}
+                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                  workMode === 'continue'
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                Lanjutkan / Edit Aktif ({workspaceElementsCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkMode('new')}
+                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                  workMode === 'new'
+                    ? 'bg-cyan-600 text-white shadow'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                Buat Proyek Baru
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedElement ? (
+                <span className="px-2 py-0.5 rounded bg-purple-950/80 border border-purple-500/40 text-purple-200 text-[10px] font-mono">
+                  Fokus: {selectedElement.name || selectedElement.type}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => handleRunAi('Betulkan & lengkapi semua objek, relasi host pintu/jendela, material, lantai, dan atap yang masih kosong pada proyek aktif.')}
+                disabled={busy || reading || workspaceElementsCount === 0}
+                className="px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold disabled:opacity-40"
+              >
+                Auto-Fix &amp; Lengkapi
+              </button>
+            </div>
+          </div>
+
+          {/* Active Project Land Plot & Road Lock Banner (auto-synced from New Project Blueprint) */}
+          {siteConfig && Number(siteConfig.widthM) > 0 && Number(siteConfig.depthM) > 0 && (() => {
+            const roadLabels = {
+              south: 'Depan (+Z)',
+              north: 'Belakang (-Z)',
+              west: 'Kiri (-X)',
+              east: 'Kanan (+X)',
+              south_east: 'Hook Depan+Kanan',
+              south_west: 'Hook Depan+Kiri',
+              none: 'Tanpa Jalan',
+            };
+            const rLabel = roadLabels[siteConfig.roadSide] || 'Depan (+Z)';
+            return (
+              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-950/55 border border-emerald-500/50 flex flex-wrap items-center justify-between gap-2 text-[10.5px] shrink-0">
+                <span className="font-semibold text-emerald-200">
+                  Kavling Proyek Aktif: <strong className="font-mono text-white">{Number(siteConfig.widthM)}×{Number(siteConfig.depthM)}m ({Number(siteConfig.areaM2 || siteConfig.widthM * siteConfig.depthM).toFixed(1)} m²)</strong> • Bentuk: <strong className="text-cyan-200">{siteConfig.shape || 'rect'}</strong> • Jalan: <strong className="text-amber-300">{rLabel} ({Number(siteConfig.roadWidthM) || 5}m)</strong>
+                </span>
+                <span className="text-[9.5px] text-emerald-300/90 font-medium">
+                  AI otomatis menyesuaikan bangunan di dalam batas &amp; menghadap jalan
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Structured Land, Floor & Shape Spec Bar */}
           <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2 shrink-0">
@@ -713,6 +1122,18 @@ export default function AiArchitectModal() {
                   <option key={ro.id} value={ro.id}>{ro.label}</option>
                 ))}
               </select>
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label className="text-[10px] text-slate-400 block mb-1">Target Budget (Jt)</label>
+              <input
+                type="number"
+                min={0}
+                step={25}
+                value={budgetTargetJt || ''}
+                onChange={(e) => setBudgetTargetJt(Number(e.target.value) || 0)}
+                placeholder="Opsional"
+                className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white"
+              />
             </div>
           </div>
 
@@ -804,6 +1225,11 @@ export default function AiArchitectModal() {
                         {msg.specBadge}{msg.imageCount > 0 ? ` • ${msg.imageCount} gambar` : ''}
                       </div>
                     )}
+                    {msg.layoutScore && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 mb-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[9.5px] font-bold text-emerald-200 font-mono">
+                        Skor Tata Ruang: {msg.layoutScore.score}% ({msg.layoutScore.grade})
+                      </div>
+                    )}
                     <div className="whitespace-pre-wrap">{msg.text}</div>
                     {msg.notes?.length > 0 && (
                       <ul className="list-disc pl-4 mt-1.5 text-[10px] text-slate-300 space-y-0.5">
@@ -811,6 +1237,32 @@ export default function AiArchitectModal() {
                           <li key={i}>{n}</li>
                         ))}
                       </ul>
+                    )}
+                    {msg.role === 'assistant' && !msg.isError && (msg.swarmHistoryId || msg.resultSummary) && (
+                      <div className="mt-2 pt-2 border-t border-slate-700/70 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleReplayFromChat(msg, { autoPlay: true });
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center gap-1 transition"
+                        >
+                          <Play size={10} /> Replay 3D Swarm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleReplayFromChat(msg, { autoPlay: false });
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-1 transition"
+                        >
+                          <CheckCircle2 size={10} /> Terapkan ke 3D
+                        </button>
+                      </div>
                     )}
                   </div>
                   {msg.role === 'user' && (
@@ -825,7 +1277,7 @@ export default function AiArchitectModal() {
                   <div className="w-6 h-6 rounded-full bg-cyan-900/80 flex items-center justify-center shrink-0">
                     <Sparkles size={12} className="animate-pulse" />
                   </div>
-                  <span>AI sedang menyusun struktur, dinding, bukaan, dan atap ({config.provider.toUpperCase()})...</span>
+                  <span>AI sedang menyusun struktur, dinding, bukaan, dan atap ({activeProviderLabel})...</span>
                 </div>
               )}
               <div ref={chatEndRef} />
@@ -879,10 +1331,44 @@ export default function AiArchitectModal() {
           </div>
 
           {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 flex items-center gap-2 shrink-0">
-              <AlertTriangle size={14} className="shrink-0" />
-              <span>{errorMsg}</span>
+            <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <span className="flex items-center gap-2">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{errorMsg}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const fb = buildFallbackTemplateProject(prompt, siteConfig);
+                  setErrorMsg('');
+                  previewProjectRef.current = JSON.stringify(buildFullProjectPayload(useBimStore.getState()).data);
+                  setPreviewResult(fb);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10.5px] font-bold shrink-0"
+              >
+                Gunakan Fallback Template Rapi
+              </button>
             </div>
+          )}
+
+          {previewResult && (
+            <AiMiniPlanPreview
+              previewResult={previewResult}
+              siteConfig={siteConfig}
+              qualityGate={runUnifiedAiQualityGate(
+                previewResult.elements || [],
+                previewResult.levels || [],
+                {
+                  siteConfig,
+                  budgetTargetIdr: Number(budgetTargetJt) > 0 ? Number(budgetTargetJt) * 1_000_000 : 0,
+                  lockedIds: (previewResult.elements || []).filter((e) => e.locked).map((e) => e.id),
+                }
+              )}
+              onQuickRevision={(chip) => {
+                setWorkMode('continue');
+                setPrompt(chip);
+              }}
+            />
           )}
 
           {previewResult && (

@@ -10,6 +10,12 @@ import { encodePr4yProjectBase64, PR4Y_EMBED_START, PR4Y_EMBED_END } from './pro
 import { generateRABSummary } from './rabCalculator';
 import { buildAllCivilColorSpecs } from './a3ColorSpecEngine';
 import { buildAutoElectricityCables } from '../engine/mepPropertyCatalog';
+import {
+  getFloorLabelWorldRect,
+  computeFloorLabelDistances,
+  computeLevelReferenceWallTopY,
+  formatFloorLabelSummary,
+} from '../engine/floorLabelEngine';
 
 export const A3_SHEET_DEFINITIONS = [
   { id: 'ARS-01', code: 'ARS-01', title: 'SITE PLAN & DENAH HALAMAN', subtitle: 'Tata Letak Kavling, GSB, KDB, Jalan & Area Hijau', scaleDefault: '1 : 150' },
@@ -445,11 +451,56 @@ function renderPlanGeometrySvg(elements, activeLevel, tr, options = {}) {
   const wallStroke = faint ? '#94a3b8' : '#0f172a';
   const colFill = faint ? '#94a3b8' : '#0f172a';
 
-  // 1. Floors
+  // 1. Floors + Floor Label Parts (`floorLabels[]`)
+  const refWallTopYForPlan = computeLevelReferenceWallTopY(
+    elements,
+    activeLevel,
+    Number((options.levels || []).find((l) => l.id === activeLevel)?.elevation) || 0
+  );
+  const levelBaseElevForPlan = Number((options.levels || []).find((l) => l.id === activeLevel)?.elevation) || 0;
   for (const el of levelEls.filter((e) => e.type === 'floor')) {
     const corners = getElementWorldCorners(el);
     const pts = corners.map((p) => `${tr.toX(p.x).toFixed(2)},${tr.toY(p.z).toFixed(2)}`).join(' ');
     parts.push(`<polygon points="${pts}" fill="#f8fafc" stroke="#94a3b8" stroke-width="0.25" stroke-dasharray="1.5 1" />`);
+
+    const fLabels = Array.isArray(el.floorLabels) ? el.floorLabels : [];
+    if (fLabels.length > 0) {
+      const rotY = Number(el.rotation?.[1]) || 0;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      const fx = Number(el.position?.[0]) || 0;
+      const fz = Number(el.position?.[2]) || 0;
+      const toW = (px, pz) => [fx + px * cosR + pz * sinR, fz - px * sinR + pz * cosR];
+
+      for (const lbl of fLabels) {
+        const rect = getFloorLabelWorldRect(el, lbl);
+        const lPts = rect.worldCorners.map((p) => `${tr.toX(p.x).toFixed(2)},${tr.toY(p.z).toFixed(2)}`).join(' ');
+        const lcx = tr.toX(rect.wx);
+        const lcy = tr.toY(rect.wz);
+        const sum = formatFloorLabelSummary(lbl, levelBaseElevForPlan, refWallTopYForPlan);
+        const lCol = lbl.color || '#059669';
+        const line2 = `${sum.sizeText} • ${sum.elevText}${sum.slopeText ? ` • ${sum.slopeText}` : ''} • ${sum.wallText}`;
+        parts.push(`
+          <g>
+            <polygon points="${lPts}" fill="${escXml(lCol)}" fill-opacity="0.09" stroke="${escXml(lCol)}" stroke-width="0.28" stroke-dasharray="1.6 0.9" />
+            <text x="${lcx.toFixed(2)}" y="${(lcy - 0.9).toFixed(2)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="2.3" font-weight="bold" fill="#065f46">${escXml(sum.name.toUpperCase())}</text>
+            <text x="${lcx.toFixed(2)}" y="${(lcy + 1.8).toFixed(2)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="1.9" fill="#0f172a">${escXml(line2)}</text>
+          </g>`);
+      }
+
+      const dists = computeFloorLabelDistances(el);
+      for (const seg of dists) {
+        const [x1w, z1w] = toW(seg.p1[0], seg.p1[1]);
+        const [x2w, z2w] = toW(seg.p2[0], seg.p2[1]);
+        const [xmw, zmw] = toW(seg.mid[0], seg.mid[1]);
+        parts.push(`
+          <g>
+            <line x1="${tr.toX(x1w).toFixed(2)}" y1="${tr.toY(z1w).toFixed(2)}" x2="${tr.toX(x2w).toFixed(2)}" y2="${tr.toY(z2w).toFixed(2)}" stroke="#7e22ce" stroke-width="0.22" stroke-dasharray="1.2 0.8" />
+            <rect x="${(tr.toX(xmw) - 4.2).toFixed(2)}" y="${(tr.toY(zmw) - 1.4).toFixed(2)}" width="8.4" height="2.7" rx="0.6" fill="#faf5ff" stroke="#7e22ce" stroke-width="0.16" />
+            <text x="${tr.toX(xmw).toFixed(2)}" y="${(tr.toY(zmw) + 0.6).toFixed(2)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="1.7" font-weight="bold" fill="#581c87">${seg.distM.toFixed(2)}m</text>
+          </g>`);
+      }
+    }
   }
 
   // 2. Rooms
@@ -603,9 +654,10 @@ function renderPlanGeometrySvg(elements, activeLevel, tr, options = {}) {
 function buildSheetARS01(elements, levels, meta, pageIdx, totalPages, measurements = []) {
   const isGray = (meta.colorMode || 'grayscale') === 'grayscale';
   const bounds = getModelBounds(elements);
-  const landW = Math.max(bounds.w + 4.5, Number(meta.landWidth) || Math.ceil(bounds.w + 6));
-  const landD = Math.max(bounds.d + 5.5, Number(meta.landDepth) || Math.ceil(bounds.d + 8));
-  const roadW = Number(meta.roadWidth) || 4.0;
+  const sc = meta.siteConfig || null;
+  const landW = Math.max(bounds.w + 4.5, Number(meta.landWidth) || Number(sc?.widthM) || Math.ceil(bounds.w + 6));
+  const landD = Math.max(bounds.d + 5.5, Number(meta.landDepth) || Number(sc?.depthM) || Math.ceil(bounds.d + 8));
+  const roadW = Number(meta.roadWidth) || Number(sc?.roadWidthM) || 4.0;
   const frontSetback = Number(meta.frontSetback) || 3.5;
 
   const siteMinX = bounds.cx - landW / 2;
@@ -808,6 +860,32 @@ function buildSheetARS02(elements, levels, activeLevel, meta, pageIdx, totalPage
       <text x="${(secX + 6).toFixed(2)}" y="${(botGridY - 4).toFixed(2)}" font-family="Arial, sans-serif" font-size="3.4" font-weight="bold" stroke="none">B</text>
     </g>`;
 
+  // Compact legend note for Floor Label Elevations & Distances on ARS-02
+  const planFloorLabels = [];
+  const planRefTopY = computeLevelReferenceWallTopY(elements, lvlObj.id, Number(lvlObj.elevation) || 0);
+  for (const fl of elements.filter((e) => e.type === 'floor' && e.levelId === lvlObj.id)) {
+    for (const lbl of Array.isArray(fl.floorLabels) ? fl.floorLabels : []) {
+      planFloorLabels.push({
+        floorName: fl.name,
+        ...formatFloorLabelSummary(lbl, Number(lvlObj.elevation) || 0, planRefTopY),
+      });
+    }
+  }
+  const floorLabelLegendSvg =
+    planFloorLabels.length > 0
+      ? `<g>
+          <rect x="28" y="${(274 - Math.min(planFloorLabels.length, 6) * 3.8 - 6).toFixed(2)}" width="128" height="${(Math.min(planFloorLabels.length, 6) * 3.8 + 5.5).toFixed(2)}" rx="1.2" fill="#f8fafc" fill-opacity="0.95" stroke="#059669" stroke-width="0.28" />
+          <text x="30.5" y="${(274 - Math.min(planFloorLabels.length, 6) * 3.8 - 2.3).toFixed(2)}" font-family="Arial, sans-serif" font-size="2.3" font-weight="bold" fill="#065f46">LABEL LANTAI, ELEVASI &amp; TINGGI TEMBOK (KUNCI PUNCAK ${planRefTopY.toFixed(2)}m)</text>
+          ${planFloorLabels
+            .slice(0, 6)
+            .map((item, idx) => {
+              const rowY = 274 - Math.min(planFloorLabels.length, 6) * 3.8 + 1.4 + idx * 3.8;
+              return `<text x="30.5" y="${rowY.toFixed(2)}" font-family="Arial, sans-serif" font-size="2.0" fill="#1e293b">${escXml(`${idx + 1}. ${item.name} (${item.sizeText}) | El. ${item.elevText}${item.slopeText ? ` | ${item.slopeText}` : ''} | Tembok ${item.wallText}`)}</text>`;
+            })
+            .join('\n')}
+        </g>`
+      : '';
+
   const content = `
     <text x="28" y="19.5" font-family="Arial, sans-serif" font-size="4.4" font-weight="bold" fill="#0f172a">DENAH ${escXml(lvlObj.name.toUpperCase())} (ELEVASI ${fmtElev(lvlObj.elevation)}) — SKALA ${tr.scaleText}</text>
     <line x1="28" y1="21.5" x2="185" y2="21.5" stroke="#0f172a" stroke-width="0.45" />
@@ -816,6 +894,7 @@ function buildSheetARS02(elements, levels, activeLevel, meta, pageIdx, totalPage
     ${sectionLinesSvg}
     ${renderMeasurementsPlanSvg(measurements, tr, unit, isGray, lvlObj.id)}
     ${dimsSvg.join('\n')}
+    ${floorLabelLegendSvg}
   `;
 
   return buildA3FrameAndTitleBlock(A3_SHEET_DEFINITIONS[1], pageIdx, totalPages, meta, tr.scaleText, content);

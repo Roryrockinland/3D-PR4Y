@@ -1,6 +1,6 @@
-import React, { useMemo, useEffect, useRef, Suspense } from 'react';
+import React, { useMemo, useEffect, useRef, useState, Suspense } from 'react';
 import ErrorBoundary from './ErrorBoundary';
-import { Hand, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, Plus } from 'lucide-react';
+import { Hand, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, Plus, Layers } from 'lucide-react';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Grid, GizmoHelper, GizmoViewport, Line, Html, Edges } from '@react-three/drei';
@@ -193,11 +193,33 @@ export default function Viewport3D() {
   const startWallShapeRectDraw = useBimStore((s) => s.startWallShapeRectDraw);
   const updateWallShapeRectDraw = useBimStore((s) => s.updateWallShapeRectDraw);
   const finishWallShapeRectDraw = useBimStore((s) => s.finishWallShapeRectDraw);
+  const [undergroundView, setUndergroundView] = useState(false);
   const dynamicGridSize = Math.max(
     40,
     Math.ceil(Math.max(Number(budgetConfig?.buildingLength) || 8, Number(budgetConfig?.buildingWidth) || 6) * 2.5)
   );
   const dynamicPlaneSize = Math.max(100, dynamicGridSize * 2.4);
+
+  useEffect(() => {
+    if (!controlsRef.current) return;
+    const ctrl = controlsRef.current;
+    const cam = ctrl.object;
+    if (!cam) return;
+    if (undergroundView) {
+      // Smoothly swing camera below Y = 0 so foundations, piles & underground pipes are immediately visible
+      const tx = ctrl.target.x;
+      const tz = ctrl.target.z;
+      ctrl.target.set(tx, -1.2, tz);
+      cam.position.set(tx + 9.5, -5.2, tz + 10.5);
+      ctrl.update();
+    } else if (cam.position.y < 0.2) {
+      const tx = ctrl.target.x;
+      const tz = ctrl.target.z;
+      ctrl.target.set(tx, 1.0, tz);
+      cam.position.set(tx + 12, 9.5, tz + 14);
+      ctrl.update();
+    }
+  }, [undergroundView]);
 
   useEffect(() => {
     if (!draggingRoofHandle) return;
@@ -355,7 +377,7 @@ export default function Viewport3D() {
     }
     if (draggingWall) {
       e.stopPropagation();
-      updateWallDrag(e.point, e.shiftKey ? 0.1 : 0.25);
+      updateWallDrag(e.point, e.shiftKey ? 0.1 : 0.25, e.shiftKey);
       return;
     }
     if (activeTool === 'wall' || activeTool === 'glassWall') {
@@ -530,8 +552,21 @@ export default function Viewport3D() {
       <AiBuildHudOverlay />
       <SectionCutHud />
 
-      {/* v15.0: Kontrol Geser Canvas 3D (Pan Samping/Atas/Bawah + Reset Kamera) */}
+      {/* v15.0: Kontrol Geser Canvas 3D (Pan Samping/Atas/Bawah + Reset Kamera + Underground View) */}
       <div className={`absolute bottom-20 z-20 flex flex-col items-center gap-1 bg-slate-900/95 border border-slate-700 p-1.5 rounded-xl shadow-xl transition-all ${rightPanelCollapsed ? 'right-3' : 'right-[340px]'}`}>
+        <button
+          type="button"
+          onClick={() => setUndergroundView((v) => !v)}
+          className={`w-full flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+            undergroundView
+              ? 'bg-purple-600 text-white shadow shadow-purple-500/40'
+              : 'bg-slate-800 text-purple-300 hover:bg-slate-700'
+          }`}
+          title="Lihat Bawah Tanah (Pondasi, Cakar Ayam, Tiang Pancang & Pipa Y < 0)"
+        >
+          <Layers size={12} />
+          <span>{undergroundView ? 'Ground: ON' : 'Underground'}</span>
+        </button>
         <button
           onClick={() => setActiveTool(activeTool === 'panCanvas' ? 'select' : 'panCanvas')}
           className={`w-full flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
@@ -643,6 +678,17 @@ export default function Viewport3D() {
         }}
       >
         <Suspense fallback={null}>
+        {undergroundView && (
+          <>
+            <ambientLight intensity={0.45} color="#cbd5e1" />
+            <directionalLight position={[12, -16, 12]} intensity={1.35} color="#e0f2fe" />
+            <directionalLight position={[-12, -12, -10]} intensity={0.85} color="#ddd6fe" />
+            <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} userData={{ noGtao: true }} raycast={() => null}>
+              <planeGeometry args={[dynamicPlaneSize, dynamicPlaneSize]} />
+              <meshBasicMaterial color="#0f172a" transparent opacity={0.14} depthWrite={false} side={THREE.DoubleSide} />
+            </mesh>
+          </>
+        )}
         {visualStyle === 'hiddenLine' && !xrayConfig.enabled && (
           <>
             <color attach="background" args={['#f4f7fb']} />
@@ -656,7 +702,7 @@ export default function Viewport3D() {
             <EnterpriseStage
               elements={elements}
               yardSize={Math.max(52, dynamicGridSize + 12)}
-              isXray={xrayConfig.enabled || visualStyle === 'xray'}
+              isXray={undergroundView || xrayConfig.enabled || visualStyle === 'xray'}
               visualStyle={visualStyle}
               hasClipping={clippingPlanes.length > 0}
             />
@@ -670,7 +716,7 @@ export default function Viewport3D() {
             <RealisticRenderRig
               renderQualityMode={renderQualityMode}
               cinemaConfig={cinemaConfig}
-              isXray={xrayConfig.enabled || visualStyle === 'xray'}
+              isXray={undergroundView || xrayConfig.enabled || visualStyle === 'xray'}
               isNight={computeSunLighting(environmentConfig?.sunHour ?? 12.5).isNight}
               visualStyle={visualStyle}
               hasClipping={clippingPlanes.length > 0}
@@ -682,7 +728,7 @@ export default function Viewport3D() {
               onTickHour={tickSunHour}
               elements={elements}
               yardSize={Math.max(52, dynamicGridSize + 12)}
-              isXray={xrayConfig.enabled || visualStyle === 'xray'}
+              isXray={undergroundView || xrayConfig.enabled || visualStyle === 'xray'}
               visualStyle={visualStyle}
               isCinemaVray={renderQualityMode === 'cinema_vray'}
               cinemaMood={cinemaConfig?.mood || 'golden'}

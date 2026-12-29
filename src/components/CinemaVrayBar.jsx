@@ -9,6 +9,7 @@ import { VRAY_FACADE_PRESETS } from '../engine/structureAnalytics';
 import { saveAngleShotToPortal } from '../utils/portalCloudSync';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 import { recordViewportVideoWebm } from '../utils/turntableVideoExporter';
+import { getEditionEntitlements } from '../enterprise/licenseVerifier';
 
 const MOODS = [
   { id: 'daylight', label: 'Daylight', icon: Sun, title: 'Cahaya studio siang netral (PR4Y Studio)' },
@@ -138,7 +139,7 @@ export default function CinemaVrayBar() {
     const st = useBimStore.getState();
     setStatusMessage('Merender video preview (.webm) 4.5 detik...');
     try {
-      const isProMode = Boolean(st.licenseInfo?.signature && st.licenseInfo?.enterpriseAccess !== false);
+      const isProMode = getEditionEntitlements(st.licenseInfo).proActive;
       await recordViewportVideoWebm({
         captureDataUrlFn: () => capture3dThumbDataUrl(),
         durationMs: 4500,
