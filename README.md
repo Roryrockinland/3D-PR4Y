@@ -61,7 +61,8 @@
 | **`Studio Pro` Drawer** *(Timelapse, Section Cut, Theme Swapper, Before/After, 8 Bookmarks + Batch HD, 3D Pins)* | ❌ | ✅ **Exclusive** |
 | **White-Label Company Logo & Watermark** | ❌ | ✅ **Exclusive** (per company) |
 | **AI Architect (`BYOK` own key + Offline Brain)** | ✅ `Gemini`, `Claude`, `GPT`, `Custom Proxy`, `Offline` | ✅ All active providers + `trial_30d` / subscription Offline AI |
-| **Video Preview Render (`.webm`)** | ⚠️ **`1` video / day** | ✅ **Unlimited** |
+| **Video Recording (`.webm` — Local Canvas Capture)** | ✅ **Unlimited** | ✅ **Unlimited** |
+| **Online / Cloud Video Render** | ❌ Online Pro / Enterprise only | ✅ **Included** *(Online Pro / Enterprise)* |
 | **BoQ / RAB, AHSP, Clash, SNI Audit, DED A3 (9 Sheets)** | ✅ Complete | ✅ Complete (`1:1` synced) |
 | **No-WebGL Fallback (`Software3DFallback`)** | ✅ Included | ✅ Included |
 | **IndexedDB Auto-Save & `2D \| 3D` Gallery** | ✅ 100% Local | ✅ 100% Local |
@@ -230,7 +231,7 @@ Run `npm test` (Node.js native test runner — **42/42 passing**):
 - **`floorplan-and-offline.test.mjs`** — SVG/DXF parsers, roof detection, multi-floor builder, offline revisions.
 - **`persistence-and-rab.test.mjs`** — `sunPath`, lights, Enterprise state, and BoQ/RAB calculations.
 - **`license-verifier.test.mjs`** — ECDSA P-256 verification (`license.json` / `ENT1.*`), tamper rejection, 30-day Offline AI guard, offline license lock.
-- **`pro-policy.test.mjs`** — daily video quota (`1/day` non-Pro, unlimited Pro) & unlocked local providers.
+- **`pro-policy.test.mjs`** — daily render quota guard (`1/day` non-Pro, unlimited Pro) & unlocked local providers. *(Note: local `.webm` canvas recording in `V36EnterpriseSuite` is unlimited offline.)*
 - **`plan-to-3d-auto-designer.test.mjs`** — Blueprint `3×3` anti-clash, auto-roof, and `syncWallsToFloorLabels()`.
 - **`site-land-engine.test.mjs`** — land polygon area, shapes, edges, and hook road strips.
 - **`mep-auto-wiring.test.mjs`** — auto Main MCB, multi-gang switches, PVC pipe extend/fittings, AI `VALID_TYPES`.
