@@ -27,16 +27,33 @@ export const BRIDGE_MSG = {
 export const BRIDGE_PROTOCOL_VERSION = '1.0';
 
 export function buildProjectSnapshotPayload(state) {
-  const elements = state.elements || [];
+  const rawElements = state.elements || [];
   const levels = state.levels || [];
   const materials = state.materials || {};
   const families = state.families || [];
+  const hiddenSegments = state.hiddenSegments || {};
+  const hiddenElementIds = state.hiddenElementIds || {};
+  const elById = new Map();
+  for (const el of rawElements) {
+    if (el?.id) elById.set(el.id, el);
+  }
+  const elements = rawElements.map((el) => {
+    if (!el) return el;
+    const hostEl = el.hostId ? elById.get(el.hostId) : null;
+    const isHidden = Boolean(
+      el.hidden ||
+        hiddenSegments[el.type] ||
+        hiddenElementIds[el.id] ||
+        (hostEl && (hiddenSegments[hostEl.type] || hiddenElementIds[hostEl.id]))
+    );
+    return isHidden === Boolean(el.hidden) ? el : { ...el, hidden: isHidden };
+  });
   const rabById = {};
   let rabTotal = 0;
-  for (const el of elements) {
+  for (const el of rawElements) {
     if (!el?.id) continue;
     try {
-      const q = calculateElementQuantity(el, elements, materials, families, levels);
+      const q = calculateElementQuantity(el, rawElements, materials, families, levels);
       const cost = Math.round(Number(q?.totalCost) || 0);
       rabById[el.id] = {
         totalCost: cost,
@@ -52,6 +69,8 @@ export function buildProjectSnapshotPayload(state) {
     protocolVersion: BRIDGE_PROTOCOL_VERSION,
     timestamp: Date.now(),
     elements,
+    hiddenSegments,
+    hiddenElementIds,
     levels,
     materials,
     families,
@@ -76,7 +95,34 @@ export function buildProjectSnapshotPayload(state) {
     showGrid: state.enterpriseConfig?.showGrid !== false,
     showTrimDetails: state.enterpriseConfig?.showTrimDetails !== false,
     dualFinish: Boolean(state.enterpriseConfig?.dualFinish),
+    dollhouseMode: Boolean(state.dollhouseMode),
+    lineArtMode: Boolean(state.lineArtMode || state.visualStyle === 'hiddenLine'),
+    showRccOverlay: Boolean(state.showRccOverlay),
+    showConduitXray: Boolean(state.showConduitXray),
+    showElectricityLabels: state.showElectricityLabels !== false,
+    siteConfig: state.siteConfig || null,
+    cameraScenes: Array.isArray(state.cameraScenes) ? state.cameraScenes : [],
+    measurements: Array.isArray(state.measurements) ? state.measurements : [],
+    revisionOverlayById: state.enterpriseOverlay?.revisionOverlayById || {},
+    renovationOverlayById: buildRenovationOverlayMap(elements, state.enterpriseOverlay?.renovationOverlayById),
+    comfortSummary: state.enterpriseOverlay?.comfortSummary || null,
   };
+}
+
+function buildRenovationOverlayMap(elements = [], explicitMap = null) {
+  const out = {};
+  for (const el of elements) {
+    if (!el?.id) continue;
+    if (el.renovationRole === 'demolish') {
+      out[el.id] = { status: 'demolish', color: '#ef4444' };
+    } else if (el.locked || el.userLocked) {
+      out[el.id] = { status: 'locked', color: '#f59e0b' };
+    }
+  }
+  if (explicitMap && typeof explicitMap === 'object') {
+    Object.assign(out, explicitMap);
+  }
+  return out;
 }
 
 /**

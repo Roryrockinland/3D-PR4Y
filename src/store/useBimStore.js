@@ -22,6 +22,7 @@ import {
   computeAlignSelectedElements,
   computeStraightenElements,
 } from '../engine/alignEngine';
+import { resolveGlbWallMagnet } from '../utils/glbSmartPlacement';
 import {
   computeWallJoin,
   findWallSnapPoint,
@@ -591,6 +592,16 @@ export const useBimStore = create((set, get) => ({
   sunPath: { enabled: false, hour: 12.0, northDeg: 0 },
   walkthroughActive: false,
   cameraFocusTarget: null,
+  showRccOverlay: false,
+  showConduitXray: false,
+  lineArtMode: false,
+  undergroundView: false,
+  cameraScenes: [],
+  pendingCameraJump: null,
+  projectDna: null,
+  aiBuildingCodeId: 'ID_SNI',
+  aiBatchUndoStack: [],
+  aiCoPilotDocked: false,
   mepClashes: [],
   showMepClashMarkers: true,
   commercialModals: {
@@ -2511,6 +2522,16 @@ export const useBimStore = create((set, get) => ({
       if (el.type === 'roof') {
         const minWallTop = getMinimumRoofBaseElevation(candidate, elements, el.levelId, levels);
         candidate.position[1] = Number((minWallTop + el.dimensions[1] / 2 + 0.005).toFixed(3));
+      }
+      if (el.type === 'glbmodel' && (draggingWall.ids || [draggingWall.id]).length === 1) {
+        const magnet = resolveGlbWallMagnet(candidate, elements, {
+          magnetSnapRange: 0.25,
+          disableMagnet: Boolean(forceOrtho),
+        });
+        if (magnet) {
+          candidate.position = magnet.position;
+          if (magnet.guides?.length) guidesWithDist.push(...magnet.guides);
+        }
       }
       return candidate;
     });
@@ -5711,6 +5732,16 @@ export const useBimStore = create((set, get) => ({
       if ((el.type === 'roof' || el.type === 'floor' || el.type === 'ceiling' || el.type === 'room') && patch.dimensions && patch.corners === undefined && el.corners) {
         updated.corners = null;
       }
+      // Saat GLB diputar atau diubah ukurannya dekat tembok/sudut, jaga tetap mepet tanpa menembus dinding
+      if (el.type === 'glbmodel' && (patch.rotation !== undefined || patch.dimensions !== undefined)) {
+        const antiOverlap = resolveGlbWallMagnet(updated, elements, {
+          magnetSnapRange: 0,
+          disableMagnet: true,
+        });
+        if (antiOverlap) {
+          updated.position = antiOverlap.position;
+        }
+      }
       return updated;
     });
 
@@ -5805,6 +5836,75 @@ export const useBimStore = create((set, get) => ({
     set({
       cameraFocusTarget: { point: [...point], ts: Date.now() },
     }),
+
+  // v38.0 Lifted Viewport Overlays, Camera Scenes & Agentic AI Controls
+  setShowRccOverlay: (v) => set({ showRccOverlay: Boolean(v) }),
+  toggleRccOverlay: () => set((s) => ({ showRccOverlay: !s.showRccOverlay })),
+  setShowConduitXray: (v) => set({ showConduitXray: Boolean(v) }),
+  toggleConduitXray: () => set((s) => ({ showConduitXray: !s.showConduitXray })),
+  setLineArtMode: (v) =>
+    set({
+      lineArtMode: Boolean(v),
+      visualStyle: v ? 'hiddenLine' : 'realistic',
+    }),
+  toggleLineArtMode: () =>
+    set((s) => {
+      const next = !s.lineArtMode;
+      return { lineArtMode: next, visualStyle: next ? 'hiddenLine' : 'realistic' };
+    }),
+  setUndergroundView: (v) => set({ undergroundView: Boolean(v) }),
+  toggleUndergroundView: () => set((s) => ({ undergroundView: !s.undergroundView })),
+  addCameraScene: (entry) =>
+    set((s) => ({
+      cameraScenes: [...(s.cameraScenes || []).slice(-7), entry],
+      statusMessage: `${entry.name} tersimpan.`,
+    })),
+  deleteCameraScene: (id) =>
+    set((s) => ({
+      cameraScenes: (s.cameraScenes || []).filter((sc) => sc.id !== id),
+    })),
+  requestCameraJump: (payload) =>
+    set({
+      pendingCameraJump: payload ? { ...payload, ts: Date.now() } : null,
+    }),
+  clearPendingCameraJump: () => set({ pendingCameraJump: null }),
+  setSunPath: (next) =>
+    set((s) => ({
+      sunPath: { ...(s.sunPath || { enabled: false, hour: 12, northDeg: 0 }), ...(next || {}) },
+    })),
+  setProjectDna: (dna) => set({ projectDna: dna || null }),
+  setAiBuildingCodeId: (codeId) => set({ aiBuildingCodeId: String(codeId || 'ID_SNI') }),
+  setAiCoPilotDocked: (docked) => set({ aiCoPilotDocked: Boolean(docked) }),
+  openAiPointToEdit: (elementId) =>
+    set((s) => ({
+      selectedId: elementId || s.selectedId,
+      commercialModals: { ...(s.commercialModals || {}), aiArchitect: true },
+    })),
+  pushAiUndoSnapshot: (label = 'Perubahan AI') =>
+    set((s) => ({
+      aiBatchUndoStack: [
+        ...(s.aiBatchUndoStack || []).slice(-9),
+        {
+          id: `ai-undo-${Date.now().toString(36)}`,
+          label,
+          elements: JSON.parse(JSON.stringify(s.elements || [])),
+          levels: JSON.parse(JSON.stringify(s.levels || [])),
+          ts: Date.now(),
+        },
+      ],
+    })),
+  undoLastAiBatch: () => {
+    const stack = get().aiBatchUndoStack || [];
+    if (stack.length === 0) return false;
+    const last = stack[stack.length - 1];
+    set({
+      elements: last.elements,
+      levels: last.levels,
+      aiBatchUndoStack: stack.slice(0, -1),
+      statusMessage: `Undo 1-Klik AI berhasil: ${last.label}`,
+    });
+    return true;
+  },
 
   runMepClashCheck: () => {
     const { elements, ignoredClashKeys } = get();

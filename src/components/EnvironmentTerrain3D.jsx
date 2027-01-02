@@ -7,6 +7,7 @@ import CinemaLandscapeAndWater3D from './CinemaLandscapeAndWater3D';
 import { computeSunLighting } from '../engine/environmentEngine';
 import { computeSunVector } from './SunPathController';
 import { buildRoadStrips } from '../engine/siteLandEngine';
+import { markShadowDirty } from '../utils/viewportPerfState';
 
 /**
  * Blank Terrain Default (0 beban saat mode 3D Biasa) + Lampu Studio.
@@ -42,6 +43,7 @@ export default function EnvironmentTerrain3D({
   const isBlueHour = effectiveMood === 'blue_hour' && !isStructView;
   const isDaylight = effectiveMood === 'daylight' && !isStructView;
   const showRichCinemaScene = Boolean(isCinemaVray && !isXray && (visualStyle === 'shaded' || visualStyle === 'rawBrick'));
+  const isStandardShaded = Boolean(!isCinemaVray && !isXray && (visualStyle === 'shaded' || visualStyle === 'rawBrick'));
 
   // Tight-fit dynamic shadow frustum mengikuti ukuran bangunan (resolusi 2048px fokus tajam ke rumah!)
   const shadowBounds = useMemo(() => {
@@ -166,32 +168,53 @@ export default function EnvironmentTerrain3D({
   const fogColor = isBlueHour ? '#152440' : isStructView ? '#9bb0c4' : isDaylight ? '#b8c7d6' : '#baa894';
   const fogDensity = Math.max(0, Math.min(0.03, Number(cinemaConfig?.fogDensity ?? (isBlueHour ? 0.008 : 0.005))));
 
-  // #10 Linear Far Atmospheric Fog: ZERO haze on the house itself, only distant horizon fades!
+  // #10 Atmospheric Fog: Cinema uses Linear far fog; Standard 3D uses prompt Volumetric FogExp2
   useEffect(() => {
     if (!scene) return;
     if (showRichCinemaScene && fogDensity > 0.0002) {
       const farDist = Math.max(70, Math.min(220, 1.05 / Math.max(0.004, fogDensity)));
       scene.fog = new THREE.Fog(fogColor, 36, farDist);
+    } else if (isStandardShaded) {
+      scene.fog = new THREE.FogExp2(isNight ? '#0d1424' : '#0f172a', 0.0045);
     } else {
       scene.fog = null;
     }
     return () => {
       if (scene) scene.fog = null;
     };
-  }, [scene, showRichCinemaScene, fogColor, fogDensity]);
+  }, [scene, showRichCinemaScene, isStandardShaded, isNight, fogColor, fogDensity]);
 
   const dirLightRef = useRef(null);
+  const { gl } = useThree();
   const dirTarget = useMemo(() => new THREE.Object3D(), []);
+  const shadowCamFar = Math.max(
+    90,
+    Math.hypot(keyPos[0] - shadowBounds.cx, keyPos[1], keyPos[2] - shadowBounds.cz) + shadowBounds.halfExtent * 2.6
+  );
+
+  // Dispose old shadowMap cleanly whenever resolution changes (fixes mismatched/clipped shadows on High!)
+  useEffect(() => {
+    const light = dirLightRef.current;
+    if (light?.shadow?.map) {
+      light.shadow.map.dispose();
+      light.shadow.map = null;
+    }
+    if (gl) gl.shadowMap.needsUpdate = true;
+    markShadowDirty();
+  }, [shadowRes, showRichCinemaScene, gl]);
+
   useEffect(() => {
     dirTarget.position.set(shadowBounds.cx, 0, shadowBounds.cz);
     dirTarget.updateMatrixWorld();
     if (dirLightRef.current) {
       dirLightRef.current.target = dirTarget;
       if (dirLightRef.current.shadow?.camera) {
+        dirLightRef.current.shadow.camera.far = shadowCamFar;
         dirLightRef.current.shadow.camera.updateProjectionMatrix();
       }
     }
-  }, [shadowBounds.cx, shadowBounds.cz, shadowBounds.halfExtent, dirTarget]);
+    markShadowDirty();
+  }, [shadowBounds.cx, shadowBounds.cz, shadowBounds.halfExtent, keyPos[0], keyPos[1], keyPos[2], shadowRes, shadowCamFar, dirTarget]);
 
   return (
     <group name="studio-lighting-rig">
@@ -203,20 +226,21 @@ export default function EnvironmentTerrain3D({
       />
       <hemisphereLight args={hemiArgs} />
       <directionalLight
+        key={`studio-key-${shadowRes}-${showRichCinemaScene ? 'pro' : 'std'}`}
         ref={dirLightRef}
         position={keyPos}
         intensity={keyIntensity}
         color={keyColor}
-        castShadow={showRichCinemaScene}
+        castShadow={showRichCinemaScene || (isStandardShaded && graphicsQuality !== 'low')}
         shadow-mapSize-width={shadowRes}
         shadow-mapSize-height={shadowRes}
         shadow-camera-near={1}
-        shadow-camera-far={90}
+        shadow-camera-far={shadowCamFar}
         shadow-camera-left={-shadowBounds.halfExtent}
         shadow-camera-right={shadowBounds.halfExtent}
         shadow-camera-top={shadowBounds.halfExtent}
         shadow-camera-bottom={-shadowBounds.halfExtent}
-        shadow-bias={-0.00035}
+        shadow-bias={isStandardShaded ? -0.0005 : -0.00035}
         shadow-normalBias={0.025}
         shadow-radius={isBlueHour ? 3.4 : isDaylight ? 2.2 : 2.8}
       />
@@ -225,6 +249,14 @@ export default function EnvironmentTerrain3D({
         intensity={showRichCinemaScene ? (isBlueHour ? 0.38 : isStructView ? 0.42 : isDaylight ? 0.35 : 0.36) : 0.55}
         color={showRichCinemaScene ? (isBlueHour ? '#7aa6e8' : isStructView ? '#9ec0e0' : isDaylight ? '#b0cef0' : '#96bae6') : '#bae6fd'}
       />
+      {/* Back-side Rim Light khusus Mode 3D Biasa sesuai prompt (#9) */}
+      {isStandardShaded && (
+        <directionalLight
+          position={[shadowBounds.cx - 16, 10, shadowBounds.cz - 18]}
+          intensity={0.62}
+          color="#dbeafe"
+        />
+      )}
 
       {/* Subtle Ground Bounce Fill (GI look tanpa membakar permukaan jadi putih) */}
       {showRichCinemaScene && !isBlueHour && (
@@ -245,22 +277,7 @@ export default function EnvironmentTerrain3D({
           decay={1.85}
         />
       )}
-      {showRichCinemaScene && !isStructView && (
-        <mesh
-          position={[shadowBounds.cx, -0.015, shadowBounds.cz]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          userData={{ noGtao: true }}
-          raycast={() => null}
-        >
-          <planeGeometry args={[shadowBounds.halfExtent * 1.9, shadowBounds.halfExtent * 1.9]} />
-          <meshBasicMaterial
-            color="#0b1220"
-            transparent
-            opacity={isBlueHour ? 0.16 : 0.08}
-            depthWrite={false}
-          />
-        </mesh>
-      )}
+      {/* Soft ContactShadows is already rendered cleanly in RealisticRenderRig.jsx (no hard-edged dark AO square plane) */}
 
       {showRichCinemaScene && sunPathActive && sunOrbPos && (
         <group name="vray-sun-path-indicator">

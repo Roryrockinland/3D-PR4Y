@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useBimStore } from '../store/useBimStore';
 import { useV36SuiteStore } from '../store/useV36SuiteStore';
+import { saveMediaHistoryItem } from '../utils/aiMediaHistoryDb';
+import { classifyPdfPageText, extractFacadeRecipeFromText } from '../engine/pdfPacketIngestor';
 import {
   analyzeFloorplanWithPortalCadWorker,
   renderPdfFirstPageToDataUrl,
@@ -207,6 +209,11 @@ export default function PlanTo3dAutoDesignerTab({ onCloseModal }) {
       try {
         const dataUrl = await renderPdfFirstPageToDataUrl(selected);
         setPreviewUrl(dataUrl || '');
+        const tag = classifyPdfPageText(selected.name, 0);
+        const recipe = extractFacadeRecipeFromText(selected.name);
+        if (tag || recipe) {
+          setErrorMsg('');
+        }
       } catch {
         setPreviewUrl('');
       }
@@ -311,6 +318,20 @@ export default function PlanTo3dAutoDesignerTab({ onCloseModal }) {
     if (enterWalkthrough && typeof setWalkthroughActive === 'function') {
       setWalkthroughActive(true);
     }
+    void saveMediaHistoryItem({
+      kind: 'plan3d',
+      title: result.projectName || 'Plan → 3D',
+      prompt: `${result.audit?.wallCount || 0} dinding, ${result.audit?.roomCount || 0} ruang`,
+      sourceLabel: 'Plan → 3D',
+      previewDataUrl: previewUrl || null,
+      elementCount: result.elements?.length || 0,
+      levelCount: result.levels?.length || 1,
+      payload: {
+        levels: result.levels,
+        elements: result.elements,
+        mepLayers: result.mepLayers || undefined,
+      },
+    });
     // Auto-wire uploaded denah as transparent 2D underlay for 1-click accuracy comparison!
     if (previewUrl) {
       useV36SuiteStore.getState().setTraceUnderlay?.({

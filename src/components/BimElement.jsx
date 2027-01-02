@@ -2,6 +2,8 @@ import React, { useMemo, useEffect } from 'react';
 import * as THREE from 'three';
 import { Edges, Html, Line } from '@react-three/drei';
 import { useBimStore } from '../store/useBimStore';
+import { WALL_CERAMIC_STYLES } from '../engine/wallCeramicEngine';
+import { PLINTH_FINISHES } from '../engine/floorPlinthEngine';
 import {
   computeFloorLabelDistances,
   computeLevelReferenceWallTopY,
@@ -52,7 +54,7 @@ import {
   getRatioHeatColor,
 } from '../engine/structureAnalytics';
 
-function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visualStyle, xrayConfig, enablePbr, isClashing, isHidden }) {
+function HostedOpeningMesh({ opening, hostWall, wallHeight, wallColor = null, wallRoughness = 0.72, wallMetalness = 0.04, clippingPlanes, visualStyle, xrayConfig, enablePbr, isClashing, isHidden }) {
   const selectedId = useBimStore((s) => s.selectedId);
   const selectedIds = useBimStore((s) => s.selectedIds);
   const activeTool = useBimStore((s) => s.activeTool);
@@ -169,14 +171,80 @@ function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visu
   return (
     <group position={localPos} rotation={[0, localRotY, 0]} onClick={handleClick} onPointerMove={handleOpeningMove}>
       {hasCustomGlb && (
-        <GlbElementMesh
-          element={opening}
-          isSelected={isSelected}
-          isXray={isXray}
-          isWireframe={isWireframe}
-          clippingPlanes={clippingPlanes}
-        />
+        <group>
+          <GlbElementMesh
+            element={opening}
+            isSelected={isSelected}
+            isXray={isXray}
+            isWireframe={isWireframe}
+            clippingPlanes={clippingPlanes}
+            wallThickness={hostWall?.dimensions?.[2] || od}
+            wallColor={wallColor || hostWall?.customColor || hostWall?.color || '#f8fafc'}
+            wallRoughness={wallRoughness}
+            wallMetalness={wallMetalness}
+          />
+          {/* Auto-Jamb / Architrave Filler Sleeve — prevents ANY gap around custom GLB doors/windows on resize! */}
+          {!isCurvedOp && (() => {
+            const wt = (hostWall?.dimensions?.[2] || od) + 0.006;
+            const trimT = 0.032;
+            const fillerCol = opening.frameColor || '#334155';
+            return (
+              <group name="auto-glb-jamb-filler" userData={{ noGtao: true }}>
+                <mesh position={[0, oh / 2 - trimT * 0.5, 0]}>
+                  <boxGeometry args={[ow + 0.04, trimT, wt]} />
+                  <meshStandardMaterial color={fillerCol} roughness={0.55} clippingPlanes={clippingPlanes} />
+                </mesh>
+                <mesh position={[-ow / 2 + trimT * 0.5, 0, 0]}>
+                  <boxGeometry args={[trimT, oh, wt]} />
+                  <meshStandardMaterial color={fillerCol} roughness={0.55} clippingPlanes={clippingPlanes} />
+                </mesh>
+                <mesh position={[ow / 2 - trimT * 0.5, 0, 0]}>
+                  <boxGeometry args={[trimT, oh, wt]} />
+                  <meshStandardMaterial color={fillerCol} roughness={0.55} clippingPlanes={clippingPlanes} />
+                </mesh>
+                {opening.type === 'window' && (
+                  <mesh position={[0, -oh / 2 + trimT * 0.5, 0]}>
+                    <boxGeometry args={[ow + 0.05, trimT, wt + 0.02]} />
+                    <meshStandardMaterial color={fillerCol} roughness={0.55} clippingPlanes={clippingPlanes} />
+                  </mesh>
+                )}
+              </group>
+            );
+          })()}
+        </group>
       )}
+      {/* Ceruk Dinding Lengkung / Rak Tanam (`niche_arch`) */}
+      {!hasCustomGlb && (doorStyle === 'niche_arch' || winStyle === 'niche_arch') && (() => {
+        const shelfCount = Math.max(0, Math.min(5, Number(opening.nicheShelfCount ?? 3)));
+        const depthM = Math.max(0.1, Math.min(od - 0.02, Number(opening.nicheDepthM ?? od * 0.85)));
+        const backCol = opening.nicheBackColor || wallColor || '#efeae2';
+        return (
+          <group name="arched-wall-niche">
+            {/* Solid back panel closing the recess */}
+            <mesh position={[0, 0, -depthM * 0.5 + 0.015]} receiveShadow>
+              <boxGeometry args={[ow, oh, 0.03]} />
+              <meshStandardMaterial color={backCol} roughness={0.85} clippingPlanes={clippingPlanes} />
+            </mesh>
+            {/* Floating wooden shelves */}
+            {Array.from({ length: shelfCount }).map((_, idx) => {
+              const sy = -oh * 0.38 + ((oh * 0.62) * (idx + 1)) / (shelfCount + 1);
+              return (
+                <mesh key={idx} position={[0, sy, 0]} castShadow receiveShadow>
+                  <boxGeometry args={[ow - 0.04, 0.035, depthM]} />
+                  <meshStandardMaterial color="#8b5e3c" roughness={0.62} clippingPlanes={clippingPlanes} />
+                </mesh>
+              );
+            })}
+            {/* Subtle warm LED strip glow inside arch crown */}
+            {opening.nicheLed !== false && (
+              <mesh position={[0, oh * 0.36, -depthM * 0.3]}>
+                <boxGeometry args={[ow * 0.6, 0.018, 0.018]} />
+                <meshBasicMaterial color="#fde68a" />
+              </mesh>
+            )}
+          </group>
+        );
+      })()}
       {/* v29.0: Pintu Kosong & Jendela Kosong (Lubang Tembus Murni Tanpa Daun & Tanpa Kaca!) */}
       {!hasCustomGlb && isEmptyOpening && (
         <group>
@@ -292,12 +360,13 @@ function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visu
                     transparent
                     opacity={cinemaMood === 'blue_hour' ? 0.62 : 0.72}
                     depthWrite={false}
-                    roughness={0.03}
-                    metalness={0.42}
-                    reflectivity={1.0}
-                    clearcoat={1.0}
-                    clearcoatRoughness={0.025}
-                    envMapIntensity={2.55}
+                    side={THREE.FrontSide}
+                    roughness={0.06}
+                    metalness={0.35}
+                    reflectivity={0.9}
+                    clearcoat={0.85}
+                    clearcoatRoughness={0.05}
+                    envMapIntensity={1.65}
                     emissive={cinemaMood === 'blue_hour' ? '#ffb969' : '#000000'}
                     emissiveIntensity={cinemaMood === 'blue_hour' ? 0.42 : 0}
                     clippingPlanes={clippingPlanes}
@@ -316,12 +385,13 @@ function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visu
                     transparent
                     opacity={cinemaMood === 'blue_hour' ? 0.62 : 0.72}
                     depthWrite={false}
-                    roughness={0.03}
-                    metalness={0.42}
-                    reflectivity={1.0}
-                    clearcoat={1.0}
-                    clearcoatRoughness={0.025}
-                    envMapIntensity={2.55}
+                    side={THREE.FrontSide}
+                    roughness={0.06}
+                    metalness={0.35}
+                    reflectivity={0.9}
+                    clearcoat={0.85}
+                    clearcoatRoughness={0.05}
+                    envMapIntensity={1.65}
                     emissive={cinemaMood === 'blue_hour' ? '#ffb969' : '#000000'}
                     emissiveIntensity={cinemaMood === 'blue_hour' ? 0.42 : 0}
                     clippingPlanes={clippingPlanes}
@@ -344,12 +414,13 @@ function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visu
                     transparent
                     opacity={cinemaMood === 'blue_hour' ? 0.62 : 0.72}
                     depthWrite={false}
-                    roughness={0.03}
-                    metalness={0.42}
-                    reflectivity={1.0}
-                    clearcoat={1.0}
-                    clearcoatRoughness={0.025}
-                    envMapIntensity={2.55}
+                    side={THREE.FrontSide}
+                    roughness={0.06}
+                    metalness={0.35}
+                    reflectivity={0.9}
+                    clearcoat={0.85}
+                    clearcoatRoughness={0.05}
+                    envMapIntensity={1.65}
                     emissive={cinemaMood === 'blue_hour' ? '#ffb969' : '#000000'}
                     emissiveIntensity={cinemaMood === 'blue_hour' ? 0.42 : 0}
                     clippingPlanes={clippingPlanes}
@@ -389,12 +460,13 @@ function HostedOpeningMesh({ opening, hostWall, wallHeight, clippingPlanes, visu
                     transparent
                     opacity={cinemaMood === 'blue_hour' ? 0.62 : 0.72}
                     depthWrite={false}
-                    roughness={0.03}
-                    metalness={0.42}
-                    reflectivity={1.0}
-                    clearcoat={1.0}
-                    clearcoatRoughness={0.025}
-                    envMapIntensity={2.55}
+                    side={THREE.FrontSide}
+                    roughness={0.06}
+                    metalness={0.35}
+                    reflectivity={0.9}
+                    clearcoat={0.85}
+                    clearcoatRoughness={0.05}
+                    envMapIntensity={1.65}
                     emissive={cinemaMood === 'blue_hour' ? '#ffb969' : '#000000'}
                     emissiveIntensity={cinemaMood === 'blue_hour' ? 0.42 : 0}
                     clippingPlanes={clippingPlanes}
@@ -659,8 +731,16 @@ function CustomFamilyRenderer({ element, family, isSelected, peerColor, isClashi
         const edgeColor = isSelected ? '#93c5fd' : peerColor || (isXray ? '#a5b4fc' : '#0f172a');
 
         const partRot = Array.isArray(part.rot) ? part.rot : [0, 0, 0];
+        const isTransparentPart = opacity < 1;
         return (
-          <mesh key={part.id} position={[px, py, pz]} rotation={partRot} castShadow={!isXray && opacity >= 0.8} receiveShadow={!isXray}>
+          <mesh
+            key={part.id}
+            position={[px, py, pz]}
+            rotation={partRot}
+            renderOrder={isTransparentPart ? 2 : 0}
+            castShadow={!isXray && opacity >= 0.8}
+            receiveShadow={!isXray}
+          >
             {part.shape === 'cylinder' ? (
               <cylinderGeometry args={[pw / 2, pw / 2, ph, 18]} />
             ) : part.shape === 'cone' ? (
@@ -672,14 +752,18 @@ function CustomFamilyRenderer({ element, family, isSelected, peerColor, isClashi
             )}
             <meshStandardMaterial
               color={color}
-              transparent={opacity < 1}
+              transparent={isTransparentPart}
               opacity={opacity}
               depthWrite={!isXray && opacity >= 0.95}
-              roughness={part.roughness ?? 0.45}
+              polygonOffset={isTransparentPart && !isXray}
+              polygonOffsetFactor={isTransparentPart && !isXray ? -1 : 0}
+              polygonOffsetUnits={isTransparentPart && !isXray ? -1 : 0}
+              roughness={isTransparentPart ? Math.max(0.10, part.roughness ?? 0.16) : part.roughness ?? 0.45}
               metalness={part.metalness ?? 0.12}
+              envMapIntensity={isTransparentPart ? 1.15 : 0.85}
               wireframe={isWireframe}
               clippingPlanes={clippingPlanes}
-              side={THREE.DoubleSide}
+              side={isXray ? THREE.DoubleSide : THREE.FrontSide}
             />
             {showFamEdge && <Edges threshold={18} color={edgeColor} />}
           </mesh>
@@ -1131,7 +1215,12 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
       : '#38bdf8'
     : '#0f172a';
 
-  const showFloatingCostBadge = isXray && xrayConfig.showCostLabels && (isSelected || element.type !== 'floor');
+  const labelMode = xrayConfig.labelMode || 'ringkas'; // 'off' | 'ringkas' | 'all'
+  const showFloatingCostBadge =
+    isXray &&
+    xrayConfig.showCostLabels &&
+    labelMode !== 'off' &&
+    (labelMode === 'all' ? (isSelected || element.type !== 'floor') : (isSelected || element.type === 'roof' || element.type === 'room'));
   const renderPosition = explodeInfo.active
     ? [
         element.position[0] + explodeInfo.offset[0],
@@ -1176,6 +1265,7 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
     <group position={renderPosition} rotation={renderRotation} onClick={handleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}>
       {element.type === 'glbmodel' && (
         <GlbModelMesh
+          elementId={element.id}
           url={element.glbUrl}
           customGlbId={element.customGlbId || ''}
           modelFormat={element.modelFormat || 'glb'}
@@ -1188,6 +1278,12 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
           visualStyle={visualStyle}
           clippingPlanes={clippingPlanes}
           fallbackColor={element.previewColor || '#38bdf8'}
+          glbAnimPlaying={Boolean(element.glbAnimPlaying)}
+          glbAnimIndex={element.glbAnimIndex ?? 0}
+          glbAnimResetToken={element.glbAnimResetToken ?? 0}
+          glbAnimSpeed={element.glbAnimSpeed ?? 1}
+          openRatio={typeof element.openRatio === 'number' ? element.openRatio : null}
+          swingDirection={element.swingDirection || 'outward'}
         />
       )}
 
@@ -1236,11 +1332,16 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
               roughness={usePbr ? pbrMaps.roughness : 0.72}
               metalness={usePbr ? pbrMaps.metalness : 0.04}
               envMapIntensity={isCinemaVray ? 1.18 : 0.65}
+              polygonOffset
+              polygonOffsetFactor={1}
+              polygonOffsetUnits={1}
               wireframe={isWireframe}
               clippingPlanes={clippingPlanes}
               side={THREE.DoubleSide}
             />
-            {showElementEdges && <Edges threshold={15} color={edgeColor} />}
+            {showElementEdges && !hostedOpenings.some((op) => Boolean(op.customGlbId || op.customGlbUrl)) && (
+              <Edges threshold={15} color={edgeColor} />
+            )}
           </mesh>
           ) : null}
 
@@ -1255,12 +1356,53 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
             />
           )}
 
+          {/* Wall Ceramic / Wainscot / Backsplash Overlay (+4mm off face, zero z-fighting, optional top trim!) */}
+          {element.wallCeramic?.enabled && !isXray && !isWireframe && (() => {
+            const wc = element.wallCeramic;
+            const cStyle = WALL_CERAMIC_STYLES.find((s) => s.id === wc.tileId) || WALL_CERAMIC_STYLES[0];
+            const startY = Math.max(0, Math.min(h - 0.1, Number(wc.startYM) || 0));
+            const effH = Math.max(0.1, Math.min(h - startY, Number(wc.heightM) || 1.2));
+            const cy = -h * 0.5 + startY + effH * 0.5;
+            const sides = wc.side === 'both' ? [1, -1] : wc.side === 'back' ? [-1] : [1];
+            const trimColor = wc.trimColor || '#111827';
+            const showTrim = wc.showTopTrim !== false && startY + effH < h - 0.05;
+            return (
+              <group name="wall-ceramic-overlay">
+                {sides.map((s) => (
+                  <group key={s} position={[0, 0, s * (d * 0.5 + 0.005)]}>
+                    <mesh position={[0, cy, 0]} receiveShadow>
+                      <boxGeometry args={[w, effH, 0.006]} />
+                      <meshStandardMaterial
+                        color={cStyle.color}
+                        roughness={0.28}
+                        metalness={0.04}
+                        polygonOffset
+                        polygonOffsetFactor={-1}
+                        polygonOffsetUnits={-1}
+                        clippingPlanes={clippingPlanes}
+                      />
+                    </mesh>
+                    {showTrim && (
+                      <mesh position={[0, -h * 0.5 + startY + effH + 0.008, s * 0.006]}>
+                        <boxGeometry args={[w + 0.01, 0.018, 0.018]} />
+                        <meshStandardMaterial color={trimColor} roughness={0.35} metalness={0.5} clippingPlanes={clippingPlanes} />
+                      </mesh>
+                    )}
+                  </group>
+                ))}
+              </group>
+            );
+          })()}
+
           {hostedOpenings.map((op) => (
             <HostedOpeningMesh
               key={op.id}
               opening={op}
               hostWall={element}
               wallHeight={h}
+              wallColor={meshColor}
+              wallRoughness={usePbr ? pbrMaps.roughness : 0.72}
+              wallMetalness={usePbr ? pbrMaps.metalness : 0.04}
               clippingPlanes={clippingPlanes}
               visualStyle={visualStyle}
               xrayConfig={xrayConfig}
@@ -1521,7 +1663,15 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
             receiveShadow={!isXray && element.type !== 'room'}
             renderOrder={element.type === 'room' ? 1 : 0}
           >
-            {!quadPrismGeometry && <boxGeometry args={[w, h, d]} />}
+            {!quadPrismGeometry && (
+              <boxGeometry
+                args={[
+                  w + (element.type === 'column' ? 0.004 : 0),
+                  h + (element.type === 'column' ? 0.004 : 0),
+                  d + (element.type === 'column' ? 0.004 : 0),
+                ]}
+              />
+            )}
             {element.type === 'floor' && element.floorTileType && !isXray && !isWireframe ? (
               <meshPhysicalMaterial
                 key={`bphys-${pbrMaps.materialKey}-${usePbr}`}
@@ -1573,9 +1723,9 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
                 roughness={usePbr ? pbrMaps.roughness : 0.58}
                 metalness={usePbr ? pbrMaps.metalness : 0.05}
                 envMapIntensity={isCinemaVray ? 1.2 : 0.65}
-                polygonOffset={element.type === 'floor' || element.type === 'room'}
-                polygonOffsetFactor={element.type === 'floor' ? 1 : element.type === 'room' ? -1 : 0}
-                polygonOffsetUnits={element.type === 'floor' ? 1 : element.type === 'room' ? -1 : 0}
+                polygonOffset={element.type === 'floor' || element.type === 'room' || element.type === 'column' || element.type === 'beam'}
+                polygonOffsetFactor={element.type === 'floor' ? 1 : element.type === 'column' || element.type === 'beam' ? -2 : element.type === 'room' ? -1 : 0}
+                polygonOffsetUnits={element.type === 'floor' ? 1 : element.type === 'column' || element.type === 'beam' ? -2 : element.type === 'room' ? -1 : 0}
                 wireframe={isWireframe}
                 clippingPlanes={clippingPlanes}
                 side={element.type === 'floor' && !isXray && !isWireframe && stairCutouts.length === 0 && !isFloorSloped ? THREE.FrontSide : THREE.DoubleSide}
@@ -1584,6 +1734,26 @@ const isIndivHidden = useBimStore((s) => Boolean(s.hiddenElementIds?.[element.id
             {showElementEdges && <Edges threshold={15} color={edgeColor} />}
           </mesh>
         )}
+
+      {/* Solid Raised Floor Plinth / "Tembok Tidur" extending cleanly down to Y=0 */}
+      {element.type === 'floor' && element.plinthEnabled && !isXray && (() => {
+        const topWorld = (Number(element.position?.[1]) || 0) + h * 0.5;
+        const plinthH = Math.max(0.06, topWorld - h);
+        if (plinthH < 0.05) return null;
+        const pf = PLINTH_FINISHES.find((f) => f.id === element.plinthFinish) || PLINTH_FINISHES[0];
+        return (
+          <mesh position={[0, -h * 0.5 - plinthH * 0.5, 0]} castShadow receiveShadow name="floor-plinth-solid">
+            <boxGeometry args={[w, plinthH, d]} />
+            <meshStandardMaterial
+              color={pf.color}
+              roughness={pf.id === 'batu_alam' ? 0.92 : 0.78}
+              metalness={0.04}
+              clippingPlanes={clippingPlanes}
+            />
+            {showElementEdges && <Edges threshold={15} color={edgeColor} />}
+          </mesh>
+        );
+      })()}
 
       {/* Custom Floor Grid (per-axis meter spacing), Per-Side Elevation Zones, & Unified Floor Label Parts */}
       {element.type === 'floor' &&

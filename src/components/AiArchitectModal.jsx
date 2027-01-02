@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   X, Sparkles, Upload, Trash2, CheckCircle2, AlertTriangle, Settings, Play, Cpu,
-  Send, RotateCcw, MessageSquare, User, Bot, Ruler, Home, Layers
+  Send, RotateCcw, MessageSquare, User, Bot, Ruler, Home, Layers,
+  Image as ImageIcon, Download, ExternalLink, Eye
 } from 'lucide-react';
 import { useBimStore } from '../store/useBimStore';
 import { useAiBuildStore } from '../store/useAiBuildStore';
@@ -10,7 +11,10 @@ import { buildFullProjectPayload } from '../utils/projectPersistence';
 import { getEditionEntitlements, getOfflineAiEntitlement } from '../enterprise/licenseVerifier';
 import PlanTo3dAutoDesignerTab from './PlanTo3dAutoDesignerTab';
 import VideoTo3dRoomTab from './VideoTo3dRoomTab';
+import AiImageCompareTab from './AiImageCompareTab';
+import BeforeAfterSlider from './BeforeAfterSlider';
 import AiMiniPlanPreview from './AiMiniPlanPreview';
+import { listMediaHistory, deleteMediaHistoryItem } from '../utils/aiMediaHistoryDb';
 import {
   buildFallbackTemplateProject,
   runUnifiedAiQualityGate,
@@ -24,6 +28,24 @@ import {
   applyOfflineRevisionPrompt,
   fetchPortalHostedModels,
 } from '../utils/aiArchitectRouter';
+import { generateRABSummary } from '../utils/rabCalculator';
+import { BUILDING_CODE_LIST } from '../engine/buildingCodeProfiles';
+import {
+  runContractorSafetyAudit,
+  autoRepairContractorSafety,
+  evaluateContractorPushback,
+  buildValueEngineeringPackage,
+} from '../engine/contractorSafetyAudit';
+import { enrichUserPrompt } from '../engine/aiPromptEnricher';
+import { downscaleImageDataUrl } from '../engine/aiVisionFusion';
+import {
+  tryExecuteLocalFastPath,
+  executeAiActions,
+  generateThreeContractorScenarios,
+  applyRumahTumbuhPhasing,
+  build4dConstructabilityTimeline,
+  buildContractorPitchSummary,
+} from '../engine/aiActionExecutor';
 import {
   checkPortalSession,
   clearMemberAiChatHistory,
@@ -117,6 +139,13 @@ export default function AiArchitectModal() {
   const selectedElement = useBimStore((s) => s.elements.find((el) => el.id === s.selectedId) || null);
   const siteConfig = useBimStore((s) => s.budgetConfig?.siteConfig || null);
   const licenseInfo = useBimStore((s) => s.licenseInfo);
+  const aiBuildingCodeId = useBimStore((s) => s.aiBuildingCodeId || 'ID_SNI');
+  const setAiBuildingCodeId = useBimStore((s) => s.setAiBuildingCodeId);
+  const projectDna = useBimStore((s) => s.projectDna);
+  const aiBatchUndoCount = useBimStore((s) => (s.aiBatchUndoStack || []).length);
+  const undoLastAiBatch = useBimStore((s) => s.undoLastAiBatch);
+  const aiCoPilotDocked = useBimStore((s) => Boolean(s.aiCoPilotDocked));
+  const setAiCoPilotDocked = useBimStore((s) => s.setAiCoPilotDocked);
   const isProMode = getEditionEntitlements(licenseInfo).proActive;
   const buildHistory = useAiBuildStore((s) => s.buildHistory || []);
   const replayHistoryItem = useAiBuildStore((s) => s.replayHistoryItem);
@@ -133,9 +162,13 @@ export default function AiArchitectModal() {
   const [portalHostedAllowed, setPortalHostedAllowed] = useState(false);
   const [chatHydrated, setChatHydrated] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showImageCompare, setShowImageCompare] = useState(false);
   const [showSwarmRecordings, setShowSwarmRecordings] = useState(false);
   const [showPlanTo3d, setShowPlanTo3d] = useState(false);
   const [showVideoTo3d, setShowVideoTo3d] = useState(false);
+  const [mediaHistory, setMediaHistory] = useState([]);
+  const [recordFilter, setRecordFilter] = useState('all'); // 'all' | 'image' | 'plan3d' | 'video3d' | 'swarm'
+  const [viewingImageRecord, setViewingImageRecord] = useState(null);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [prompt, setPrompt] = useState('');
   const [scaleWidthM, setScaleWidthM] = useState(8);
@@ -153,11 +186,24 @@ export default function AiArchitectModal() {
   const [animateLiveBuild, setAnimateLiveBuild] = useState(true);
   const [showApplyConfirm, setShowApplyConfirm] = useState(false);
   const [reading, setReading] = useState(false);
+  const [rumahTumbuhMode, setRumahTumbuhMode] = useState(false);
+  const [showBriefPreview, setShowBriefPreview] = useState(false);
+  const [pushbackAlert, setPushbackAlert] = useState(null);
+  const [threeScenarios, setThreeScenarios] = useState(null);
+  const [contractorDrawer, setContractorDrawer] = useState(null); // null | 'safety' | 'timeline' | 'pitch'
   const revision = useRef(0);
   const readingRef = useRef(false);
   const previewProjectRef = useRef(null);
   const chatEndRef = useRef(null);
   const invalidate = () => { revision.current += 1; previewProjectRef.current = null; setPreviewResult(null); };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const refresh = () => { listMediaHistory(60).then((items) => setMediaHistory(items)); };
+    refresh();
+    window.addEventListener('pr4y-media-history-changed', refresh);
+    return () => window.removeEventListener('pr4y-media-history-changed', refresh);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) { revision.current += 1; setPreviewResult(null); return; }
@@ -201,10 +247,11 @@ export default function AiArchitectModal() {
         const defModel = host.models.find((m) => m.isDefault) || host.models[0];
         setConfig((prev) => {
           if (prev.provider === 'portal_hosted' || !String(prev.apiKey || '').trim()) {
+            const keepPrev = prev.model && host.models.some((m) => m.slug === prev.model);
             return {
               ...prev,
               provider: 'portal_hosted',
-              model: defModel?.slug || prev.model || 'default',
+              model: keepPrev ? prev.model : (defModel?.slug || prev.model || 'default'),
             };
           }
           return prev;
@@ -272,19 +319,22 @@ export default function AiArchitectModal() {
     }
   };
 
+  const handleSelectHostedModel = (slug) => {
+    if (!slug || !hasHostedAccess) return;
+    invalidate();
+    setErrorMsg('');
+    const next = { ...config, provider: 'portal_hosted', model: slug, apiKey: '' };
+    setConfig(next);
+    saveAiConfig(next);
+    const picked = portalModels.find((m) => m.slug === slug);
+    setSettingsSavedMsg(`${picked?.displayName || slug} aktif.`);
+  };
+
   const handleSaveSettings = () => {
     setErrorMsg('');
     setSettingsSavedMsg('');
     if (config.provider === 'portal_hosted') {
-      if (!portalHostedAllowed) {
-        setErrorMsg(
-          'API Hosted AI dari Admin Panel hanya untuk member Pro & Enterprise. Pilih provider BYOK dan masukkan API key pribadi Anda.'
-        );
-        return;
-      }
-      saveAiConfig({ ...config, apiKey: '' });
-      setSettingsSavedMsg(`${activeHostedModel?.displayName || 'AI'} siap langsung digunakan.`);
-      setShowSettings(false);
+      setErrorMsg('Pilih provider BYOK (API key pribadi) terlebih dahulu. Untuk AI Pro & Enterprise, langsung pilih dari dropdown di bar kanan.');
       return;
     }
     if (config.provider === 'proxy') {
@@ -326,10 +376,12 @@ export default function AiArchitectModal() {
     const currentRevision = revision.current;
     try {
       const loaded = await Promise.all(files.map(async (f, index) => {
-        const dataUrl = await readImage(f);
+        const rawDataUrl = await readImage(f);
+        const dataUrl = await downscaleImageDataUrl(rawDataUrl, { maxDim: 1280, quality: 0.82 });
+        const mimeMatch = dataUrl.match(/^data:(image\/[\w.+-]+);base64,/i);
         return {
           id: 'img-' + Date.now() + '-' + index + '-' + Math.random().toString(36).slice(2, 8),
-          name: f.name, mimeType: f.type, size: f.size, dataUrl,
+          name: f.name, mimeType: mimeMatch?.[1] || f.type, size: f.size, dataUrl,
           base64: dataUrl.slice(dataUrl.indexOf(',') + 1),
           tag: IMAGE_TAGS[Math.min(images.length + index, IMAGE_TAGS.length - 1)],
         };
@@ -349,6 +401,30 @@ export default function AiArchitectModal() {
       setErrorMsg('Ketik deskripsi bangunan di kolom chat atau unggah gambar denah terlebih dahulu.');
       return;
     }
+    setPushbackAlert(null);
+    const storeState = useBimStore.getState();
+
+    // 1. Contractor Pushback Safety Guard (Tolak & Kasih Solusi)
+    const pushback = evaluateContractorPushback(promptToSend, storeState.elements || [], { codeId: aiBuildingCodeId });
+    if (pushback.blocked) {
+      setPushbackAlert(pushback);
+      return;
+    }
+
+    // 2. Local-First Fast Path (0 LLM Tokens for direct viewport/tool actions!)
+    if (images.length === 0) {
+      const fast = tryExecuteLocalFastPath(promptToSend, useBimStore);
+      if (fast.handled) {
+        setChatMessages((prev) => [
+          ...prev,
+          { id: 'u-' + Date.now(), role: 'user', text: promptToSend },
+          { id: 'a-' + Date.now(), role: 'assistant', text: fast.message, ts: new Date().toISOString() },
+        ]);
+        if (customPromptText === null) setPrompt('');
+        return;
+      }
+    }
+
     if (config.provider === 'portal_hosted' && !portalHostedAllowed) {
       setErrorMsg(
         'API Hosted AI dari Admin Panel hanya tersedia untuk member Pro & Enterprise. Untuk akun Free, silakan pilih provider BYOK (Gemini / OpenAI / Claude / Custom Proxy) dan masukkan API key pribadi Anda.'
@@ -356,7 +432,7 @@ export default function AiArchitectModal() {
       setShowSettings(true);
       return;
     }
-    const liveSnapshot = buildFullProjectPayload(useBimStore.getState()).data;
+    const liveSnapshot = buildFullProjectPayload(storeState).data;
     const isContinuing = workMode === 'continue' && (liveSnapshot?.elements?.length || 0) > 0;
     const prevResult = isContinuing ? (previewResult || liveSnapshot) : previewResult;
     const prevHistory = chatMessages.filter((m) => m.id !== 'msg-welcome');
@@ -380,7 +456,7 @@ export default function AiArchitectModal() {
       validateSpecs();
       saveAiConfig(config);
       const projectBefore = JSON.stringify(buildFullProjectPayload(useBimStore.getState()).data);
-      const res = await generateProjectViaAi({
+      const rawRes = await generateProjectViaAi({
         config,
         prompt: promptToSend,
         images,
@@ -395,9 +471,52 @@ export default function AiArchitectModal() {
         continueMode: isContinuing,
         siteConfig,
         budgetTargetIdr: Number(budgetTargetJt) > 0 ? Number(budgetTargetJt) * 1_000_000 : 0,
+        buildingCodeId: aiBuildingCodeId,
+        projectDna,
+        userTier: getEditionEntitlements(licenseInfo).enterpriseActive
+          ? 'ENTERPRISE'
+          : isProMode
+          ? 'PRO'
+          : 'FREE',
         isProMode,
       });
       if (revision.current === currentRevision) {
+        // Multi-Intent Direct Actions or Answer-Only Mode
+        if (rawRes?.aiMode === 'actions' && Array.isArray(rawRes.aiActions)) {
+          const actOut = executeAiActions(rawRes.aiActions, useBimStore);
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: 'a-' + Date.now(),
+              role: 'assistant',
+              text: rawRes.aiAnswer || `Aksi langsung selesai: ${actOut.logs.join(' • ')}`,
+              notes: rawRes.civilNotes || [],
+              ts: new Date().toISOString(),
+            },
+          ]);
+          return;
+        }
+        if (rawRes?.aiMode === 'answer') {
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: 'a-' + Date.now(),
+              role: 'assistant',
+              text: rawRes.aiAnswer || 'Konsultasi teknis selesai.',
+              notes: rawRes.civilNotes || [],
+              ts: new Date().toISOString(),
+            },
+          ]);
+          return;
+        }
+
+        const res = rumahTumbuhMode
+          ? applyRumahTumbuhPhasing(rawRes, { materials: useBimStore.getState().materials, families: useBimStore.getState().families })
+          : rawRes;
+        if (res?.projectDna) {
+          useBimStore.getState().setProjectDna?.(res.projectDna);
+        }
+        useBimStore.getState().pushAiUndoSnapshot?.(`Sebelum ${res.projectName || 'Generate AI'}`);
         previewProjectRef.current = projectBefore;
         setPreviewResult(res);
         const savedSwarmId = saveBuildSnapshotToHistory({
@@ -595,12 +714,107 @@ export default function AiArchitectModal() {
     }
   };
 
+  const liveBrief = enrichUserPrompt(prompt, {
+    scaleWidthM,
+    landLengthM,
+    floorCount,
+    buildingShape,
+    roofStyle,
+    budgetTargetIdr: Number(budgetTargetJt) > 0 ? Number(budgetTargetJt) * 1_000_000 : 0,
+    siteConfig,
+    buildingCodeId: aiBuildingCodeId,
+    projectDna,
+    selectedElement,
+    images,
+    hasPreviousProject: workspaceElementsCount > 0,
+    workMode,
+  });
+
+  const handleGenerateThreeScenarios = () => {
+    const st = useBimStore.getState();
+    const opts = generateThreeContractorScenarios({
+      widthM: scaleWidthM,
+      lengthM: landLengthM,
+      floorCount,
+      siteConfig,
+      codeId: aiBuildingCodeId,
+      materials: st.materials,
+      families: st.families,
+      computeRabFn: generateRABSummary,
+    });
+    setThreeScenarios(opts);
+  };
+
+  const handleApplyScenarioProject = (sc) => {
+    const st = useBimStore.getState();
+    st.pushAiUndoSnapshot?.(`Sebelum ${sc.badge}`);
+    const proj = rumahTumbuhMode
+      ? applyRumahTumbuhPhasing(sc.project, { materials: st.materials, families: st.families, computeRabFn: generateRABSummary })
+      : sc.project;
+    setPreviewResult(proj);
+    loadFullProjectState({ ...buildFullProjectPayload(st).data, levels: proj.levels, elements: proj.elements });
+    st.setStatusMessage?.(`${sc.badge} diterapkan ke Viewport 3D!`);
+    setThreeScenarios(null);
+  };
+
+  const handleAutoRepairSafety = () => {
+    const st = useBimStore.getState();
+    st.pushAiUndoSnapshot?.('Sebelum Auto-Repair Safety');
+    const repaired = autoRepairContractorSafety(st.elements || [], st.levels || [], {
+      siteConfig,
+      codeId: aiBuildingCodeId,
+    });
+    loadFullProjectState({ ...buildFullProjectPayload(st).data, elements: repaired.elements });
+    st.setStatusMessage?.(repaired.repairs.length > 0 ? repaired.repairs.join(' ') : 'Model sudah lolos semua cek safety.');
+  };
+
+  const handleValueEngineering = () => {
+    const st = useBimStore.getState();
+    const pkg = buildValueEngineeringPackage(
+      st.elements || [],
+      st.levels || [],
+      st.materials || {},
+      st.families || [],
+      Number(budgetTargetJt) > 0 ? Number(budgetTargetJt) * 1_000_000 : 0,
+      generateRABSummary
+    );
+    if (pkg.changes.length === 0) {
+      st.setStatusMessage?.('Finishing sudah optimal; struktur safety SNI tetap dikunci.');
+      return;
+    }
+    st.pushAiUndoSnapshot?.('Sebelum Value Engineering');
+    loadFullProjectState({ ...buildFullProjectPayload(st).data, elements: pkg.optimizedElements });
+    st.setStatusMessage?.(`Value Engineering hemat Rp ${Math.round(pkg.savingsIdr / 1_000_000)} jt (${pkg.changes.length} finishing) — Safety struktur dikunci!`);
+  };
+
+  const liveSafetyAudit = contractorDrawer === 'safety' || contractorDrawer === 'pitch'
+    ? runContractorSafetyAudit(useBimStore.getState().elements || [], useBimStore.getState().levels || [], {
+        siteConfig,
+        codeId: aiBuildingCodeId,
+        clashes: useBimStore.getState().clashes || [],
+      })
+    : null;
+  const liveTimeline = contractorDrawer === 'timeline'
+    ? build4dConstructabilityTimeline(
+        useBimStore.getState().elements || [],
+        useBimStore.getState().levels || [],
+        useBimStore.getState().materials || {},
+        useBimStore.getState().families || [],
+        generateRABSummary
+      )
+    : null;
+  const livePitch = contractorDrawer === 'pitch'
+    ? buildContractorPitchSummary(useBimStore.getState(), liveSafetyAudit, generateRABSummary)
+    : null;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className={aiCoPilotDocked
+        ? 'fixed top-14 right-3 bottom-3 z-50 w-[420px] max-w-[94vw] flex flex-col pointer-events-auto'
+        : 'fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4'}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-4xl rounded-2xl bg-slate-900 border border-cyan-500/50 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className={`w-full ${aiCoPilotDocked ? 'h-full' : 'max-w-4xl max-h-[92vh]'} rounded-2xl bg-slate-900 border border-cyan-500/50 shadow-2xl overflow-hidden flex flex-col`}>
         {/* Header */}
         <div className="px-5 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div>
@@ -612,20 +826,37 @@ export default function AiArchitectModal() {
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span
-              className={
-                'hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border ' +
-                (isAiConfigured
-                  ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
-                  : 'bg-amber-950/70 border-amber-500/50 text-amber-300')
+            <button
+              type="button"
+              onClick={() => {
+                setShowImageCompare((v) => !v);
+                setShowPlanTo3d(false);
+                setShowVideoTo3d(false);
+                setShowSwarmRecordings(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition ${
+                showImageCompare
+                  ? 'bg-emerald-600/40 border-emerald-400 text-emerald-100'
+                  : 'bg-slate-800 hover:bg-slate-700 border-emerald-500/45 text-emerald-200'
+              }`}
+              title={
+                isAiConfigured
+                  ? `AI Gambar & Before/After Slider (${activeProviderLabel} siap)`
+                  : 'AI Gambar & Before/After Slider'
               }
             >
-              {isAiConfigured ? activeProviderLabel + ' siap' : 'Setup AI dulu'}
-            </span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isAiConfigured ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <ImageIcon size={12} /> Gambar
+            </button>
             <button
               type="button"
               onClick={() => {
                 setShowPlanTo3d((v) => !v);
+                setShowImageCompare(false);
                 setShowVideoTo3d(false);
                 setShowSwarmRecordings(false);
               }}
@@ -642,6 +873,7 @@ export default function AiArchitectModal() {
               type="button"
               onClick={() => {
                 setShowVideoTo3d((v) => !v);
+                setShowImageCompare(false);
                 setShowPlanTo3d(false);
                 setShowSwarmRecordings(false);
               }}
@@ -656,20 +888,26 @@ export default function AiArchitectModal() {
             </button>
             <button
               type="button"
-              onClick={() => setShowSwarmRecordings((v) => !v)}
+              onClick={() => {
+                setShowSwarmRecordings((v) => !v);
+                setShowImageCompare(false);
+                setShowPlanTo3d(false);
+                setShowVideoTo3d(false);
+              }}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
                 showSwarmRecordings
                   ? 'bg-emerald-600 text-white'
                   : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/35'
               }`}
-              title="Lihat rekaman animasi AI Swarm yang tersimpan agar tidak hilang saat banner ditutup"
+              title="Lihat semua riwayat rekaman: Gambar, Plan 3D, Video 3D, dan AI Swarm"
             >
-              <RotateCcw size={12} /> Rekaman ({buildHistory.length})
+              <RotateCcw size={12} /> Rekaman ({buildHistory.length + mediaHistory.length})
             </button>
             <button
               type="button"
               onClick={() => { setShowSettings((v) => !v); setSettingsSavedMsg(''); }}
               className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-200 text-xs font-bold flex items-center gap-1"
+              title="Pengaturan API Key Pribadi (BYOK / Input Manual)"
             >
               <Settings size={13} /> Provider AI
             </button>
@@ -685,6 +923,240 @@ export default function AiArchitectModal() {
 
         {/* Body */}
         <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 text-xs min-h-0">
+          {/* Agentic BIM Controller Bar (Kode Negara, Rumah Tumbuh, 3 Skenario, Safety/4D, Undo, Co-Pilot) */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-xl px-2.5 py-2">
+            <select
+              value={aiBuildingCodeId}
+              onChange={(e) => setAiBuildingCodeId?.(e.target.value)}
+              className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-cyan-200"
+              title="Standar Kode Bangunan Multi-Negara"
+            >
+              {BUILDING_CODE_LIST.map((c) => (
+                <option key={c.id} value={c.id}>{c.shortLabel}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setRumahTumbuhMode((v) => !v)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition ${rumahTumbuhMode ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'}`}
+              title="Mode Rumah Tumbuh: L1 siap struktur & stek besi L2 + zona tangga cadangan"
+            >
+              Rumah Tumbuh {rumahTumbuhMode ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={handleGenerateThreeScenarios}
+              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-900/60 hover:bg-indigo-800 border border-indigo-500/50 text-indigo-200"
+            >
+              3 Skenario RAB
+            </button>
+            <button
+              type="button"
+              onClick={() => setContractorDrawer((d) => (d === 'safety' ? null : 'safety'))}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${contractorDrawer === 'safety' ? 'bg-amber-600/35 border-amber-400 text-amber-100' : 'bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-800'}`}
+            >
+              Safety Gate
+            </button>
+            <button
+              type="button"
+              onClick={() => setContractorDrawer((d) => (d === 'timeline' ? null : 'timeline'))}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${contractorDrawer === 'timeline' ? 'bg-sky-600/35 border-sky-400 text-sky-100' : 'bg-slate-900 border-slate-700 text-sky-300 hover:bg-slate-800'}`}
+            >
+              4D Timeline
+            </button>
+            <button
+              type="button"
+              onClick={() => setContractorDrawer((d) => (d === 'pitch' ? null : 'pitch'))}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${contractorDrawer === 'pitch' ? 'bg-violet-600/35 border-violet-400 text-violet-100' : 'bg-slate-900 border-slate-700 text-violet-300 hover:bg-slate-800'}`}
+            >
+              Pitch &amp; DED
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBriefPreview((v) => !v)}
+              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300"
+            >
+              {showBriefPreview ? 'Tutup Brief' : 'Lihat Brief Teknis'}
+            </button>
+            {aiBatchUndoCount > 0 && (
+              <button
+                type="button"
+                onClick={() => undoLastAiBatch?.()}
+                className="px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-900/60 hover:bg-rose-800 border border-rose-500/50 text-rose-200"
+              >
+                Undo AI ({aiBatchUndoCount})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAiCoPilotDocked?.(!aiCoPilotDocked)}
+              className={`ml-auto px-2 py-1 rounded-lg text-[11px] font-bold border ${aiCoPilotDocked ? 'bg-cyan-600 text-white border-cyan-400' : 'bg-slate-900 border-slate-700 text-cyan-300 hover:bg-slate-800'}`}
+              title="Mode Co-Pilot Mini docked di samping Viewport 3D"
+            >
+              {aiCoPilotDocked ? 'Perbesar Modal' : 'Co-Pilot Mini'}
+            </button>
+          </div>
+
+          {/* Collapsible Silent Technical Brief + 3 Quick Clarification Cards */}
+          {showBriefPreview && (
+            <div className="rounded-xl bg-slate-950 border border-cyan-500/35 p-2.5 text-[11px] text-slate-300 whitespace-pre-wrap">
+              {liveBrief.technicalBriefText}
+            </div>
+          )}
+          {liveBrief.quickCards.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {liveBrief.quickCards.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => handleRunAi(c.prompt)}
+                  className="text-left p-2 rounded-xl bg-slate-950/90 hover:bg-cyan-950/50 border border-cyan-500/30 transition"
+                >
+                  <div className="font-bold text-cyan-200 text-[11px]">{c.title}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">{c.subtitle}</div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Contractor Pushback Alert */}
+          {pushbackAlert && (
+            <div className="rounded-xl bg-rose-950/70 border border-rose-500/60 p-3 space-y-2">
+              <div className="font-black text-rose-200 flex items-center gap-1.5">
+                <AlertTriangle size={14} /> {pushbackAlert.title}
+              </div>
+              <p className="text-[11px] text-rose-100/90">{pushbackAlert.reason}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {pushbackAlert.alternatives.map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => { setPushbackAlert(null); handleRunAi(alt.prompt); }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold"
+                  >
+                    {alt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 3-Scenario Contractor Comparison Cards */}
+          {Array.isArray(threeScenarios) && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {threeScenarios.map((sc) => (
+                <div key={sc.id} className="rounded-xl bg-slate-950 border border-indigo-500/40 p-2.5 flex flex-col justify-between gap-2">
+                  <div>
+                    <div className="font-black text-indigo-200 text-[11px]">{sc.badge}</div>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{sc.tagline}</p>
+                    <div className="mt-2 text-[11px] space-y-0.5 text-slate-200">
+                      <div>RAB: <b className="text-emerald-300">Rp {Math.round(sc.estimatedRabIdr / 1_000_000)} jt</b></div>
+                      <div>Safety: <b>{sc.safetyScore}%</b> • Cahaya: <b>{sc.daylightScore}%</b></div>
+                      <div>Ruang: {sc.roomCount} zona</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyScenarioProject(sc)}
+                    className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold"
+                  >
+                    Bangun Opsi Ini ke 3D
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Explainable Engineering Safety Gate Drawer */}
+          {contractorDrawer === 'safety' && liveSafetyAudit && (
+            <div className="rounded-xl bg-slate-950 border border-amber-500/45 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-amber-200">
+                  Contractor Safety Gate ({liveSafetyAudit.codeLabel}) — Skor {liveSafetyAudit.score}% ({liveSafetyAudit.grade})
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={handleAutoRepairSafety} className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">
+                    Auto-Repair 1-Klik
+                  </button>
+                  <button type="button" onClick={handleValueEngineering} className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 text-[11px] font-bold">
+                    Value-Engineering RAB
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {liveSafetyAudit.cards.map((card) => (
+                  <div key={card.id} className="rounded-lg bg-slate-900/90 border border-slate-800 p-2 flex items-start justify-between gap-2">
+                    <div>
+                      <div className={`font-bold text-[11px] ${card.severity === 'pass' ? 'text-emerald-300' : card.severity === 'warn' ? 'text-amber-300' : 'text-rose-300'}`}>
+                        {card.title}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{card.recommendation}</div>
+                    </div>
+                    {card.targetId && (
+                      <button
+                        type="button"
+                        onClick={() => executeAiActions([{ type: 'focus_element', targetId: card.targetId, overlay: card.recommendedOverlay }], useBimStore)}
+                        className="shrink-0 px-2 py-1 rounded bg-cyan-900/70 hover:bg-cyan-700 text-cyan-100 text-[10px] font-bold"
+                      >
+                        Lihat di 3D
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4D BIM Constructability Timeline & Termin Cashflow Drawer */}
+          {contractorDrawer === 'timeline' && liveTimeline && (
+            <div className="rounded-xl bg-slate-950 border border-sky-500/45 p-3 space-y-2">
+              <div className="font-black text-sky-200">
+                4D BIM Constructability Timeline ({liveTimeline.totalWeeks} Minggu • Total RAB Rp {Math.round(liveTimeline.grandTotalIdr / 1_000_000)} jt)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {liveTimeline.phases.map((p) => (
+                  <div key={p.id} className="rounded-lg bg-slate-900 border border-slate-800 p-2 text-[11px]">
+                    <div className="flex justify-between font-bold text-sky-200">
+                      <span>{p.weeks}</span>
+                      <span className="text-emerald-300">Rp {Math.round(p.estimatedCostIdr / 1_000_000)} jt</span>
+                    </div>
+                    <div className="text-slate-200 font-semibold mt-0.5">{p.title}</div>
+                    <div className="text-[10px] text-slate-400">{p.termin} • {p.count} elemen</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 1-Click Contractor Pitch & DED Package Drawer */}
+          {contractorDrawer === 'pitch' && livePitch && (
+            <div className="rounded-xl bg-slate-950 border border-violet-500/45 p-3 space-y-2">
+              <div className="font-black text-violet-200">1-Click Contractor Pitch &amp; DED Package</div>
+              <p className="text-[11px] text-slate-300">{livePitch.executiveNarrative}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    executeAiActions([{ type: 'jump_camera', preset: 'iso', label: 'Kamera Pitch Eksterior' }], useBimStore);
+                    setCommercialModal('drawingSheet', true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold"
+                >
+                  Buka Lembar DED A3 &amp; Ekspor Paket
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* AI Gambar & Before/After Slider */}
+          {showImageCompare && (
+            <AiImageCompareTab
+              onHistorySaved={() => {
+                listMediaHistory(60).then((items) => setMediaHistory(items));
+              }}
+            />
+          )}
+
           {/* Plan -> 3D Auto Designer (Pro / Enterprise / Local Dev) */}
           {showPlanTo3d && (
             <PlanTo3dAutoDesignerTab
@@ -699,172 +1171,351 @@ export default function AiArchitectModal() {
             />
           )}
 
-          {/* Rekaman AI Swarm Tersimpan */}
-          {showSwarmRecordings && (
-            <div className="p-3 rounded-xl bg-slate-950 border border-emerald-600/45 space-y-2 shrink-0">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-emerald-300">
-                  Rekaman AI Swarm Tersimpan ({buildHistory.length}/5)
-                </span>
-                {buildHistory.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      showSwarmHud();
-                      setCommercialModal('aiArchitect', false);
-                    }}
-                    className="text-[10px] font-bold text-cyan-300 hover:underline"
-                  >
-                    Tampilkan Banner Swarm
-                  </button>
-                )}
-              </div>
-              {buildHistory.length === 0 ? (
-                <p className="text-[10.5px] text-slate-400">
-                  Belum ada rekaman AI Swarm. Jalankan &quot;Bangun ke 3D-PR4Y&quot; untuk menyimpan rekaman replay otomatis di browser.
-                </p>
-              ) : (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {buildHistory.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-white truncate text-[11px]">{item.projectName}</div>
-                        <div className="text-[9.5px] text-slate-400 font-mono">
-                          {item.elementCount} elemen • {item.levelCount} Lt •{' '}
-                          {new Date(item.savedAt).toLocaleString('id-ID', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
+          {/* Rekaman Terpadu: Gambar (Before/After), Plan 3D, Video 3D & AI Swarm */}
+          {showSwarmRecordings && (() => {
+            const unified = [
+              ...mediaHistory.map((m) => ({
+                uid: `media-${m.id}`,
+                kind: m.kind || 'image',
+                createdAt: Number(m.createdAt || 0),
+                raw: m,
+              })),
+              ...buildHistory.map((h) => ({
+                uid: `swarm-${h.id}`,
+                kind: 'swarm',
+                createdAt: Number(new Date(h.savedAt).getTime() || 0),
+                raw: h,
+              })),
+            ].sort((a, b) => b.createdAt - a.createdAt);
+            const filteredUnified =
+              recordFilter === 'all' ? unified : unified.filter((x) => x.kind === recordFilter);
+
+            const kindBadge = {
+              image: { label: 'GAMBAR', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+              plan3d: { label: 'PLAN 3D', cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40' },
+              video3d: { label: 'VIDEO 3D', cls: 'bg-amber-500/20 text-amber-200 border-amber-500/40' },
+              swarm: { label: 'SWARM', cls: 'bg-purple-500/20 text-purple-200 border-purple-500/40' },
+            };
+
+            return (
+              <div className="p-3 rounded-xl bg-slate-950 border border-emerald-600/45 space-y-2.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-emerald-300">
+                    Riwayat Rekaman Tersimpan ({unified.length})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { id: 'all', label: 'Semua' },
+                      { id: 'image', label: 'Gambar' },
+                      { id: 'plan3d', label: 'Plan 3D' },
+                      { id: 'video3d', label: 'Video 3D' },
+                      { id: 'swarm', label: 'Swarm' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setRecordFilter(f.id)}
+                        className={`px-2 py-0.5 rounded-md text-[9.5px] font-bold border transition ${
+                          recordFilter === f.id
+                            ? 'bg-emerald-600 text-white border-emerald-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    {buildHistory.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          showSwarmHud();
+                          setCommercialModal('aiArchitect', false);
+                        }}
+                        className="ml-1 text-[10px] font-bold text-cyan-300 hover:underline"
+                      >
+                        Banner Swarm
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline Before/After viewer when inspecting a saved Image record */}
+                {viewingImageRecord && (
+                  <div className="p-2.5 rounded-xl bg-slate-900/95 border border-emerald-500/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-emerald-200 truncate">
+                        {viewingImageRecord.title}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const base = buildFullProjectPayload(useBimStore.getState());
-                            loadFullProjectState(
-                              {
-                                ...base,
-                                data: {
-                                  ...base.data,
-                                  levels: item.payload.levels,
-                                  elements: item.payload.elements,
-                                  budgetConfig: {
-                                    ...base.data.budgetConfig,
-                                    projectName: item.projectName,
-                                    initialized: true,
-                                  },
-                                },
-                              },
-                              `Replay AI: ${item.projectName}`
-                            );
-                            replayHistoryItem(item.id);
-                            setCommercialModal('aiArchitect', false);
-                          }}
-                          className="px-2 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center gap-1"
-                        >
-                          <Play size={10} /> Replay
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteBuildHistoryItem(item.id)}
-                          className="p-1 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
-                          title="Hapus rekaman ini"
-                        >
-                          <Trash2 size={11} />
-                        </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewingImageRecord(null)}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                    <BeforeAfterSlider
+                      beforeSrc={viewingImageRecord.beforeDataUrl}
+                      afterSrc={viewingImageRecord.afterDataUrl}
+                      beforeLabel="BEFORE"
+                      afterLabel="AFTER"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <span className="text-slate-300 line-clamp-2 max-w-[65%]">
+                        {viewingImageRecord.prompt}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {viewingImageRecord.driveUrl && (
+                          <a
+                            href={viewingImageRecord.driveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1"
+                          >
+                            <ExternalLink size={11} /> Drive
+                          </a>
+                        )}
+                        {viewingImageRecord.afterDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const a = document.createElement('a');
+                              a.href = viewingImageRecord.afterDataUrl;
+                              a.download = `pr4y-rekaman-${viewingImageRecord.id}.png`;
+                              a.click();
+                            }}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold flex items-center gap-1"
+                          >
+                            <Download size={11} /> Download
+                          </button>
+                        )}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                )}
 
-          {/* Provider Settings Panel */}
+                {filteredUnified.length === 0 ? (
+                  <p className="text-[10.5px] text-slate-400">
+                    Belum ada rekaman untuk kategori ini. Hasil dari <strong>Gambar</strong>, <strong>Plan → 3D</strong>, <strong>Video → 3D</strong>, dan <strong>AI Swarm</strong> otomatis tersimpan di sini (IndexedDB browser).
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {filteredUnified.map((entry) => {
+                      const b = kindBadge[entry.kind] || kindBadge.image;
+                      if (entry.kind === 'swarm') {
+                        const item = entry.raw;
+                        return (
+                          <div
+                            key={entry.uid}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold ${b.cls}`}>
+                                  {b.label}
+                                </span>
+                                <span className="font-bold text-white truncate text-[11px]">{item.projectName}</span>
+                              </div>
+                              <div className="text-[9.5px] text-slate-400 font-mono">
+                                {item.elementCount} elemen • {item.levelCount} Lt •{' '}
+                                {new Date(item.savedAt).toLocaleString('id-ID', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const base = buildFullProjectPayload(useBimStore.getState());
+                                  loadFullProjectState(
+                                    {
+                                      ...base,
+                                      data: {
+                                        ...base.data,
+                                        levels: item.payload.levels,
+                                        elements: item.payload.elements,
+                                        budgetConfig: {
+                                          ...base.data.budgetConfig,
+                                          projectName: item.projectName,
+                                          initialized: true,
+                                        },
+                                      },
+                                    },
+                                    `Replay AI: ${item.projectName}`
+                                  );
+                                  replayHistoryItem(item.id);
+                                  setCommercialModal('aiArchitect', false);
+                                }}
+                                className="px-2 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center gap-1"
+                              >
+                                <Play size={10} /> Replay
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteBuildHistoryItem(item.id)}
+                                className="p-1 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
+                                title="Hapus rekaman ini"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const rec = entry.raw;
+                      return (
+                        <div
+                          key={entry.uid}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {rec.previewDataUrl ? (
+                              <img
+                                src={rec.previewDataUrl}
+                                alt={rec.title}
+                                className="h-9 w-12 rounded object-cover border border-slate-700 shrink-0 bg-slate-950"
+                              />
+                            ) : null}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`px-1.5 rounded border text-[9px] font-bold ${b.cls}`}>
+                                  {b.label}
+                                </span>
+                                <span className="font-bold text-white truncate text-[11px]">{rec.title}</span>
+                                {rec.driveUploaded && (
+                                  <span className="px-1 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-300 text-[8.5px] font-bold">
+                                    DRIVE
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9.5px] text-slate-400 truncate">
+                                {rec.prompt || `${rec.elementCount} elemen • ${rec.levelCount} Lt`} •{' '}
+                                {new Date(rec.createdAt).toLocaleString('id-ID', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {rec.kind === 'image' ? (
+                              <button
+                                type="button"
+                                onClick={() => setViewingImageRecord(rec)}
+                                className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-1"
+                              >
+                                <Eye size={10} /> Lihat
+                              </button>
+                            ) : rec.payload ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const base = buildFullProjectPayload(useBimStore.getState());
+                                  loadFullProjectState(
+                                    {
+                                      ...base,
+                                      data: {
+                                        ...base.data,
+                                        levels: rec.payload.levels,
+                                        elements: rec.payload.elements,
+                                        mepLayers: rec.payload.mepLayers || undefined,
+                                        budgetConfig: {
+                                          ...base.data.budgetConfig,
+                                          projectName: rec.title,
+                                          initialized: true,
+                                        },
+                                      },
+                                    },
+                                    `Buka Rekaman: ${rec.title}`
+                                  );
+                                  setCommercialModal('aiArchitect', false);
+                                }}
+                                className="px-2 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center gap-1"
+                              >
+                                <Play size={10} /> Buka
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (viewingImageRecord?.id === rec.id) setViewingImageRecord(null);
+                                void deleteMediaHistoryItem(rec.id);
+                              }}
+                              className="p-1 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
+                              title="Hapus rekaman ini"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Provider Settings Panel (Strictly BYOK / Manual API Key) */}
           {showSettings && (
             <div className="p-3 rounded-xl bg-slate-950 border border-cyan-700/50 space-y-2.5 shrink-0">
-              <div className={config.provider === 'portal_hosted' && hasHostedAccess ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 md:grid-cols-2 gap-2'}>
+              {hasHostedAccess && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-cyan-800/40 text-[10.5px] text-cyan-100/90">
+                  Panel ini khusus <strong>API Key pribadi (BYOK / input manual)</strong>. Untuk AI dari Admin (Pro &amp; Enterprise), langsung pilih model di dropdown kanan sebelah <em>Auto-Fix &amp; Lengkapi</em> tanpa perlu simpan.
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] text-slate-400 block mb-1">
-                    {hasHostedAccess ? 'Pilih AI' : 'Provider Model AI'}{' '}
-                    {isProMode || hasHostedAccess ? (
-                      <span className="text-emerald-300 font-semibold">
-                        {hasHostedAccess ? '(Langsung pakai • Tanpa API key)' : '(Semua provider terbuka • Video unlimited)'}
-                      </span>
+                    Provider AI (BYOK / Manual){' '}
+                    {isProMode ? (
+                      <span className="text-emerald-300 font-semibold">(Semua provider terbuka • Video unlimited)</span>
                     ) : (
                       <span className="text-amber-300 font-semibold">(Non-Pro: 1 render video/hari)</span>
                     )}
                   </label>
                   <select
-                    value={
-                      config.provider === 'portal_hosted' && hasHostedAccess
-                        ? `hosted:${activeHostedModel?.slug || config.model}`
-                        : config.provider
-                    }
+                    value={config.provider === 'portal_hosted' ? '' : config.provider}
                     onChange={(e) => {
                       const val = e.target.value;
+                      if (!val) return;
                       invalidate();
-                      if (val.startsWith('hosted:')) {
-                        const slug = val.slice('hosted:'.length);
-                        setConfig({ ...config, provider: 'portal_hosted', model: slug, apiKey: '' });
-                        return;
-                      }
                       const found = byokProviders.find((p) => p.id === val);
                       setConfig({ ...config, provider: val, model: found?.defaultModel || config.model });
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
                   >
-                    {hasHostedAccess ? (
-                      <>
-                        <optgroup label="AI Siap Pakai (Pro & Enterprise)">
-                          {portalModels.map((m) => (
-                            <option key={m.slug} value={`hosted:${m.slug}`}>
-                              {m.displayName}
-                            </option>
-                          ))}
-                        </optgroup>
-                        <optgroup label="API Key Pribadi (Opsional)">
-                          {byokProviders.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </>
-                    ) : (
-                      byokProviders.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))
+                    {config.provider === 'portal_hosted' && (
+                      <option value="" disabled>
+                        — Pilih provider BYOK (manual) —
+                      </option>
                     )}
+                    {byokProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
-                {!(config.provider === 'portal_hosted' && hasHostedAccess) && (
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-1">Nama Model</label>
-                    <input
-                      type="text"
-                      value={config.model}
-                      onChange={(e) => { invalidate(); setConfig({ ...config, model: e.target.value }); }}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {config.provider === 'portal_hosted' && hasHostedAccess && activeHostedModel && (
-                <div className="p-2.5 rounded-lg border bg-emerald-950/35 border-emerald-500/40 text-[10.5px] leading-snug text-emerald-100">
-                  <strong>{activeHostedModel.displayName}</strong> siap langsung digunakan — tidak perlu mengisi API key
-                  atau pengaturan tambahan{portalMockMode ? ' (mode uji lokal aktif)' : ''}.
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Nama Model</label>
+                  <input
+                    type="text"
+                    disabled={config.provider === 'portal_hosted'}
+                    value={config.provider === 'portal_hosted' ? '' : config.model}
+                    placeholder={config.provider === 'portal_hosted' ? 'Pilih provider BYOK dulu...' : ''}
+                    onChange={(e) => { invalidate(); setConfig({ ...config, model: e.target.value }); }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono disabled:opacity-50"
+                  />
                 </div>
-              )}
+              </div>
 
               {config.provider === 'proxy' && (
                 <div className="space-y-2">
@@ -944,29 +1595,24 @@ export default function AiArchitectModal() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                {config.provider === 'portal_hosted' && hasHostedAccess ? (
-                  <span className="text-[10px] text-emerald-300/90">
-                    Cukup pilih nama AI lalu klik Simpan — siap langsung dipakai.
+                <label className="flex items-center gap-1.5 text-[10px] text-amber-300/95 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.sessionOnlyKey)}
+                    onChange={(e) => setConfig({ ...config, sessionOnlyKey: e.target.checked })}
+                    className="accent-amber-400"
+                  />
+                  <span>
+                    {config.sessionOnlyKey
+                      ? 'API key hanya di sesi ini (sessionStorage — aman perangkat bersama)'
+                      : 'Simpan hanya untuk sesi ini (sessionStorage, lebih aman)'}
                   </span>
-                ) : (
-                  <label className="flex items-center gap-1.5 text-[10px] text-amber-300/95 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(config.sessionOnlyKey)}
-                      onChange={(e) => setConfig({ ...config, sessionOnlyKey: e.target.checked })}
-                      className="accent-amber-400"
-                    />
-                    <span>
-                      {config.sessionOnlyKey
-                        ? 'API key hanya di sesi ini (sessionStorage — aman perangkat bersama)'
-                        : 'Simpan hanya untuk sesi ini (sessionStorage, lebih aman)'}
-                    </span>
-                  </label>
-                )}
+                </label>
                 <button
                   type="button"
                   onClick={handleSaveSettings}
-                  className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold shrink-0"
+                  disabled={config.provider === 'portal_hosted'}
+                  className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold shrink-0 disabled:opacity-40"
                 >
                   Simpan Pengaturan AI
                 </button>
@@ -1011,6 +1657,30 @@ export default function AiArchitectModal() {
                 <span className="px-2 py-0.5 rounded bg-purple-950/80 border border-purple-500/40 text-purple-200 text-[10px] font-mono">
                   Fokus: {selectedElement.name || selectedElement.type}
                 </span>
+              ) : null}
+              {hasHostedAccess ? (
+                <select
+                  aria-label="Pilih Model AI Admin"
+                  value={config.provider === 'portal_hosted' ? (activeHostedModel?.slug || '') : ''}
+                  onChange={(e) => handleSelectHostedModel(e.target.value)}
+                  title={
+                    portalMockMode
+                      ? 'Pilih model AI dari Admin — langsung aktif tanpa simpan (mode uji lokal)'
+                      : 'Pilih model AI dari Admin (Pro & Enterprise) — langsung aktif tanpa simpan'
+                  }
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-cyan-500/50 text-cyan-100 text-[10.5px] font-semibold max-w-[200px] focus:outline-none focus:border-cyan-300 cursor-pointer"
+                >
+                  {config.provider !== 'portal_hosted' && (
+                    <option value="">
+                      BYOK: {config.provider.toUpperCase()}
+                    </option>
+                  )}
+                  {portalModels.map((m) => (
+                    <option key={m.slug} value={m.slug}>
+                      {m.displayName}
+                    </option>
+                  ))}
+                </select>
               ) : null}
               <button
                 type="button"

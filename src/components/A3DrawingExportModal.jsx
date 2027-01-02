@@ -8,6 +8,10 @@ import {
   downloadA3HtmlPackage,
   downloadSingleA3Svg,
 } from '../utils/a3SheetExporter';
+import {
+  DRAWING_VIEW_TYPES,
+  exportOrthographicViewToDXF,
+} from '../engine/orthographicSectionEngine';
 
 export default function A3DrawingExportModal() {
   const show = useBimStore((s) => s.showA3ExportModal);
@@ -23,6 +27,7 @@ export default function A3DrawingExportModal() {
 
   const [previewSheetId, setPreviewSheetId] = useState('ARS-02');
   const [selectedSheets, setSelectedSheets] = useState(() => A3_SHEET_DEFINITIONS.map((s) => s.id));
+  const [dxfViewType, setDxfViewType] = useState('front');
   const [meta, setMeta] = useState({
     projectName: budgetConfig.projectName || 'Proyek Rumah Tinggal Modern',
     clientName: 'Developer / Pemilik Proyek',
@@ -126,6 +131,27 @@ export default function A3DrawingExportModal() {
                 title="Mode presentasi berwarna lengkap dengan swatch warna 3D"
               >
                 Berwarna
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg p-0.5">
+              <select
+                value={dxfViewType}
+                onChange={(e) => setDxfViewType(e.target.value)}
+                className="bg-slate-900 text-[11px] text-slate-200 px-1.5 py-1 rounded outline-none"
+                title="Pilih arah Tampak / Potongan untuk ekspor AutoCAD .DXF"
+              >
+                {(DRAWING_VIEW_TYPES || []).map((v) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => exportOrthographicViewToDXF(elements, levels, dxfViewType)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold"
+                title="Ekspor Tampak / Potongan 2D ke format AutoCAD .DXF"
+              >
+                <Download size={12} /> .DXF
               </button>
             </div>
 

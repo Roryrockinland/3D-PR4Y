@@ -46,6 +46,45 @@ export function buildJsDelivrUrl(repo, branch, path) {
 export async function fetchPublicGithubCategoryModels(category = 'door') {
   const folder = CATEGORY_FOLDER_MAP[category];
   if (!folder) throw new Error('Kategori katalog tidak dikenal.');
+
+  // 1. Utamakan manifest statis public/models/catalog.json via raw.githubusercontent.com (bebas rate limit 60/jam API)
+  try {
+    const manifestUrl = buildRawGithubUrl(CATALOG_REPO, CATALOG_BRANCH, 'public/models/catalog.json');
+    const mRes = await fetch(manifestUrl, { cache: 'no-cache' });
+    if (mRes.ok) {
+      const manifest = await mRes.json();
+      const rawList = manifest?.categories?.[category];
+      if (Array.isArray(rawList)) {
+        const items = rawList
+          .filter((e) => e && typeof e.fileName === 'string' && /\.glb$/i.test(e.fileName) && !/[\\/]/.test(e.fileName))
+          .map((e) => {
+            const relPath = `${folder}/${e.fileName}`;
+            const toRaw = (p) => (p && typeof p === 'string' && p.startsWith('public/models/') ? buildRawGithubUrl(CATALOG_REPO, CATALOG_BRANCH, p) : '');
+            return {
+              id: `github:${CATALOG_REPO}:${CATALOG_BRANCH}:${relPath}:${e.sha || e.sizeBytes || ''}`,
+              name: e.name || e.fileName.replace(/\.glb$/i, '').replace(/[-_]+/g, ' '),
+              fileName: e.fileName,
+              relPath,
+              category,
+              sizeBytes: Number(e.sizeBytes) || 0,
+              sha: e.sha || '',
+              downloadUrl: buildRawGithubUrl(CATALOG_REPO, CATALOG_BRANCH, relPath),
+              preview2d: toRaw(e.preview2d),
+              preview3d: toRaw(e.preview3d),
+            };
+          });
+        return {
+          items,
+          source: 'github-manifest',
+          message: items.length ? `${items.length} model tersedia.` : 'Belum ada model GLB di kategori ini.',
+        };
+      }
+    }
+  } catch {
+    // Fallback ke GitHub REST API jika catalog.json belum tersedia di branch
+  }
+
+  // 2. Fallback: GitHub REST API (terbatas 60 req/jam per IP tanpa token)
   const url = `${API}/repos/${CATALOG_REPO}/contents/${safePath(folder)}?ref=${CATALOG_BRANCH}`;
   const res = await fetch(url, { headers: { Accept: 'application/vnd.github+json' }, redirect: 'error' });
   if (res.status === 404) return { items: [], source: 'github', message: `Repository atau folder ${folder} tidak tersedia secara publik pada cabang ${CATALOG_BRANCH}.` };

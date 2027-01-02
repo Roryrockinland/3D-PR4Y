@@ -318,3 +318,92 @@ export function downloadProjectJsonSnapshot(state) {
     return false;
   }
 }
+
+const OFFLINE_INDUSTRIAL_FALLBACK = [
+  {
+    id: 'ind-id-door-1',
+    country: 'Indonesia',
+    region: 'Jawa Tengah',
+    companyName: 'Nusantara Solid Door & Kusen',
+    specialty: 'Produsen Pintu',
+    phone: '+62 812-2700-1101',
+    email: 'sales@nusantaradoor.id',
+    address: 'Jl. Raya Industri No. 18, Semarang, Jawa Tengah',
+    mapsUrl: 'https://maps.google.com/?q=Semarang+Jawa+Tengah',
+    verified: true,
+  },
+  {
+    id: 'ind-id-glass-1',
+    country: 'Indonesia',
+    region: 'DKI Jakarta',
+    companyName: 'Prima Tempered Glass & Facade',
+    specialty: 'Kaca Tempered & Fasad',
+    phone: '+62 21-5550-2210',
+    email: 'project@primatempered.co.id',
+    address: 'Kawasan Industri Pulogadung, Jakarta Timur',
+    mapsUrl: 'https://maps.google.com/?q=Pulogadung+Jakarta',
+    verified: true,
+  },
+  {
+    id: 'ind-id-steel-1',
+    country: 'Indonesia',
+    region: 'Jawa Timur',
+    companyName: 'Baja Nusantara Konstruksi',
+    specialty: 'Besi & Baja Struktur',
+    phone: '+62 31-8410-990',
+    email: 'quote@bajanusantara.id',
+    address: 'Rungkut Industri, Surabaya, Jawa Timur',
+    mapsUrl: 'https://maps.google.com/?q=Rungkut+Surabaya',
+    verified: true,
+  },
+  {
+    id: 'ind-us-win-1',
+    country: 'United States',
+    region: 'California',
+    companyName: 'Pacific Architectural Windows',
+    specialty: 'Produsen Jendela & Kusen',
+    phone: '+1 415-555-0192',
+    email: 'hello@pacificarchwindows.com',
+    address: 'San Francisco Bay Area, CA',
+    mapsUrl: 'https://maps.google.com/?q=San+Francisco+CA',
+    verified: true,
+  },
+];
+
+/**
+ * Mengambil direktori Industrial Contact dari 3D-PR4Y Portal (/api/v1/directory).
+ * Jika berjalan offline/standalone, otomatis memakai katalog fallback lokal tanpa error.
+ */
+export async function fetchPortalIndustrialDirectory({ country = 'ALL', specialty = 'ALL' } = {}) {
+  let contacts = OFFLINE_INDUSTRIAL_FALLBACK;
+  let source = 'offline_fallback';
+
+  if (typeof fetch === 'function' && typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/v1/directory', { cache: 'no-store' });
+      const ct = res.headers?.get?.('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const json = await res.json();
+        if (Array.isArray(json?.industrialContacts) && json.industrialContacts.length > 0) {
+          contacts = json.industrialContacts;
+          source = 'portal_live';
+        }
+      }
+    } catch {
+      // tetap gunakan offline fallback
+    }
+  }
+
+  const filtered = contacts.filter((c) => {
+    if (country && country !== 'ALL' && c.country !== country) return false;
+    if (specialty && specialty !== 'ALL' && c.specialty !== specialty) return false;
+    return true;
+  });
+
+  return {
+    source,
+    contacts: filtered,
+    countries: Array.from(new Set(contacts.map((c) => c.country))).sort(),
+    specialties: Array.from(new Set(contacts.map((c) => c.specialty))).sort(),
+  };
+}

@@ -40,7 +40,7 @@ export function Moulding3DMesh({ element, isSelected, isXray, isWireframe, light
 
   return (
     <group>
-      <mesh geometry={built.mainGeom} castShadow={!isXray} receiveShadow={!isXray}>
+      <mesh geometry={built.mainGeom} castShadow={false} receiveShadow={!isXray}>
         <meshStandardMaterial
           color={mainCol}
           roughness={isXray ? 0.35 : meta.roughness}
@@ -70,7 +70,7 @@ export function Moulding3DMesh({ element, isSelected, isXray, isWireframe, light
 
       {/* Deretan Blok Gigi Dentil 3D */}
       {built.dentils.map((dt, idx) => (
-        <mesh key={`dnt-${idx}`} position={dt.pos} rotation={[0, dt.rotY, 0]} castShadow={!isXray}>
+        <mesh key={`dnt-${idx}`} position={dt.pos} rotation={[0, dt.rotY, 0]} castShadow={false}>
           <boxGeometry args={dt.size} />
           <meshStandardMaterial
             color={mainCol}
@@ -109,7 +109,7 @@ export function Electricity3DMesh({
       {(itemId === 'elec_neon_t8' || itemId === 'elec_neon_double' || itemId === 'elec_led_batten' || itemId === 'elec_led_cove') && (
         <group>
           {/* Base Housing Aluminium menempel di tembok */}
-          <mesh position={[0, 0, -d * 0.22]} castShadow={!isXray}>
+          <mesh position={[0, 0, -d * 0.22]} castShadow={false}>
             <boxGeometry args={[w, h * 0.65, d * 0.45]} />
             <meshStandardMaterial color={itemId === 'elec_led_cove' ? darkCol : '#cbd5e1'} metalness={0.82} roughness={0.26} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -174,7 +174,7 @@ export function Electricity3DMesh({
       {/* 2. LAMPU DINDING LED SCONCE UP-DOWN & SOROT EKSTERIOR */}
       {(itemId === 'elec_led_sconce' || itemId === 'elec_flood_led') && (
         <group>
-          <mesh castShadow={!isXray}>
+          <mesh castShadow={false}>
             <boxGeometry args={[w, h, d * 0.85]} />
             <meshStandardMaterial color={darkCol} metalness={0.78} roughness={0.28} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -201,7 +201,7 @@ export function Electricity3DMesh({
       {/* 3. BOX PANEL MCB LISTRIK UTAMA */}
       {itemId === 'elec_mcb_box' && (
         <group>
-          <mesh castShadow={!isXray}>
+          <mesh castShadow={false}>
             <boxGeometry args={[w, h, d]} />
             <meshStandardMaterial color={isSelected ? '#3b82f6' : '#64748b'} metalness={0.74} roughness={0.32} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
             <Edges color="#0f172a" />
@@ -235,7 +235,7 @@ export function Electricity3DMesh({
         const btnW = Math.max(0.018, (btnZoneW / gangs) * 0.78);
         return (
           <group>
-            <mesh castShadow={!isXray}>
+            <mesh castShadow={false}>
               <boxGeometry args={[plateW, h, d]} />
               <meshStandardMaterial color={bodyCol} roughness={0.22} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
             </mesh>
@@ -261,7 +261,7 @@ export function Electricity3DMesh({
       {/* 5. KOTAK SAMBUNGAN T-DUS LISTRIK */}
       {itemId === 'elec_tdus' && (
         <group>
-          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow={!isXray}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow={false}>
             <cylinderGeometry args={[w * 0.48, w * 0.48, d, 18]} />
             <meshStandardMaterial color={bodyCol} roughness={0.38} metalness={0.06} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -334,7 +334,7 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
     <group>
       {itemId === 'pvc_pipe_waste' ? (
         <group>
-          <mesh castShadow={!isXray} receiveShadow={!isXray}>
+          <mesh castShadow={false} receiveShadow={!isXray}>
             <cylinderGeometry args={[r, r, h, 18]} />
             <meshStandardMaterial color={pipeCol} roughness={0.34} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -347,11 +347,11 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
         </group>
       ) : itemId === 'pvc_elbow_90' ? (
         <group>
-          <mesh position={[-w * 0.16, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow={!isXray}>
+          <mesh position={[-w * 0.16, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow={false}>
             <cylinderGeometry args={[r, r, w * 0.65, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.32} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
-          <mesh position={[0, -h * 0.16, 0]} castShadow={!isXray}>
+          <mesh position={[0, -h * 0.16, 0]} castShadow={false}>
             <cylinderGeometry args={[r, r, h * 0.65, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.32} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -362,18 +362,18 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
         </group>
       ) : itemId === 'pvc_tee' ? (
         <group>
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={!isXray}>
+          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={false}>
             <cylinderGeometry args={[r, r, w, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.32} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
-          <mesh position={[0, -h * 0.28, 0]} castShadow={!isXray}>
+          <mesh position={[0, -h * 0.28, 0]} castShadow={false}>
             <cylinderGeometry args={[r, r, h * 0.62, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.32} metalness={0.08} clippingPlanes={clippingPlanes} />
           </mesh>
         </group>
       ) : itemId === 'pvc_valve' ? (
         <group>
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={!isXray}>
+          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={false}>
             <cylinderGeometry args={[r, r, w, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.32} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -395,7 +395,7 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
             <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.16} clippingPlanes={clippingPlanes} />
           </mesh>
           {/* Bodi Keran Stainless */}
-          <mesh position={[0, 0, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow={!isXray}>
+          <mesh position={[0, 0, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow={false}>
             <cylinderGeometry args={[0.015, 0.015, d * 0.8, 16]} />
             <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.14} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>
@@ -413,7 +413,7 @@ export function PvcPipe3DMesh({ element, isSelected, isXray, isWireframe, clippi
       ) : (
         /* Pipa Peralon PVC Horizontal Air Bersih 3/4" + Klem Dinding */
         <group>
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={!isXray} receiveShadow={!isXray}>
+          <mesh rotation={[0, 0, Math.PI / 2]} castShadow={false} receiveShadow={!isXray}>
             <cylinderGeometry args={[r, r, w, 16]} />
             <meshStandardMaterial color={pipeCol} roughness={0.34} metalness={0.08} wireframe={isWireframe} clippingPlanes={clippingPlanes} />
           </mesh>

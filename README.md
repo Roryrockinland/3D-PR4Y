@@ -4,15 +4,15 @@
 <img width="2688" height="1512" alt="Gemini_Generated_Image_69ef9031ca8e950c" src="https://github.com/user-attachments/assets/084e96e9-a0f6-4eaa-a3c9-f853e79a7fd9" />
 
 # 3D-PR4Y — Architectural BIM Studio (Offline Core)
-### *100% Offline-First 3D BIM · BoQ/RAB Estimation · DED A3 Documentation · AI Architect (BYOK) · Standalone Prop Studio · Cinema V-Ray*
+### *100% Free Offline-First 3D BIM · BoQ/RAB Estimation · DED A3 · X-Ray & Cek Layak · AI Architect (BYOK) · Before/After Image AI · Standalone Prop Studio*
 
-**v38.0.0** · React 18 + Three.js r169 · Vite 6 · 100% Offline PBR · Standalone Prop Studio · Cross-Browser Optimized
+**v38.1.0** · React 18 + Three.js r169 · Vite 6 · 100% Offline PBR · Standalone Prop Studio · Cross-Browser Optimized
 
-[![Version](https://img.shields.io/badge/version-38.0.0-brightgreen?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-38.1.0-brightgreen?style=flat-square)](#)
 [![React](https://img.shields.io/badge/React-18.3-61dafb?style=flat-square&logo=react)](#)
 [![Three.js](https://img.shields.io/badge/Three.js-r169-black?style=flat-square&logo=threedotjs)](#)
 [![Vite](https://img.shields.io/badge/Vite-6.0-646cff?style=flat-square&logo=vite)](#)
-[![Tests](https://img.shields.io/badge/tests-42%2F42_passing-22c55e?style=flat-square)](#-automated-tests)
+[![Tests](https://img.shields.io/badge/tests-81%2F81_passing-22c55e?style=flat-square)](#-automated-tests)
 [![PBR](https://img.shields.io/badge/PBR_Textures-100%25_Offline-0ea5e9?style=flat-square)](#)
 [![Offline](https://img.shields.io/badge/Mode-100%25_Local_%2F_Offline-10b981?style=flat-square)](#)
 [![Enterprise](https://img.shields.io/badge/Enterprise_Plugin-Sold_Separately-7c3aed?style=flat-square)](#-edition-comparison-free--offline-vs-enterprise-plugin)
@@ -24,7 +24,47 @@
 
 ---
 
-## ✨ What's Included in This Offline Repository (v38.0.0)
+## ⚡ Quick Start — Install Prerequisites First (Node.js + Git + Project)
+
+> **Before running this project**, make sure **Node.js** and **Git** are installed on your computer. Follow these 3 simple steps in order:
+
+### Step 1 — Install Node.js (LTS, v20 or v22 Recommended)
+- **Download:** https://nodejs.org/en/download *(choose **LTS** — requires **Node.js >= 18.18.0** and **npm >= 10.0.0**)*
+- **Windows:** Download the `.msi` installer → run it → keep **Add to PATH** checked → click **Next** until **Finish**.
+- **macOS:** Download the `.pkg` installer *(or run `brew install node@22` if using Homebrew)*.
+- **Linux (Ubuntu/Debian):** Use nvm (`curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash`) then `nvm install --lts`.
+- **Restart your terminal**, then verify:
+  ```bash
+  node -v
+  npm -v
+  ```
+  *(Should print e.g. `v22.x.x` and `10.x.x` or higher.)*
+
+### Step 2 — Install Git
+- **Download:** https://git-scm.com/downloads
+- **Windows:** Download **Git for Windows** → run the installer with default settings (includes **Git Bash**).
+- **macOS:** Run `xcode-select --install` *(or `brew install git`)*.
+- **Linux (Ubuntu/Debian):** Run `sudo apt update && sudo apt install -y git`.
+- **Restart your terminal**, then verify:
+  ```bash
+  git --version
+  ```
+
+### Step 3 — Clone, Install & Run 3D-PR4Y
+```bash
+git clone https://github.com/Roryrockinland/3D-PR4Y.git
+cd 3D-PR4Y
+npm install
+npm run dev
+```
+Then open **`http://localhost:5173/`** in your browser!
+
+> **Windows PowerShell tip:** If `npm` is blocked by execution policy, use **`npm.cmd install`** and **`npm.cmd run dev`**.  
+> **No Git?** You can also download the ZIP from the GitHub **Code → Download ZIP** button, extract it, open a terminal inside the extracted folder, and run `npm install` then `npm run dev`.
+
+---
+
+## ✨ What's Included in This Offline Repository (v38.1.0)
 
 | Module | Key Offline Features |
 |---|---|
@@ -41,7 +81,8 @@
 | **🧭 Tropical Orientation & `Dollhouse Cutaway` Mode** | `siteLandEngine.js` includes `NORTH_DIRECTION_OPTIONS` & tropical afternoon-sun orientation advice (service/bath on hot west, bedrooms on cool east, overstek recommendation). Header toolbar includes a 1-click **`Dollhouse`** button (hides roof & ceiling to inspect interiors cleanly). |
 | **💾 100% Local IndexedDB Auto-Save + `2D \| 3D` Gallery** | Automatic local saves (`PR4Y_BIM_DB` + `localStorage` backup), recent project cards with **`2D \| 3D`** thumbnails, `.glb`/`.gltf`/`.obj` local loader & editor (`PR4Y_GLB_ASSETS` + **Color Override**). Cloud storage / remote sync stay safely disabled offline. |
 | **🖥️ Clean 2-Row Header, Cinema V-Ray & No-WebGL Fallback** | 2-row `RibbonToolbar`, `Shot HD` + `Video` grouped inside `Modify / Multi-Select`, 12-technique **`Cinema V-Ray`** (`Architecture` & `Structure`), cross-browser adaptive `dpr`/shadows, and automatic **`Software3DFallback`** (interactive Canvas 2D 3D preview) when WebGL 2.0 is unavailable. |
-| **🧪 Automated Tests (`42/42 PASS`)** | Covers BIM invariants, L/U/T roofs, DXF/SVG scanner, floor label wall sync, site land engine, MEP auto-wiring, unified template catalog isolation, **AI Golden Benchmark (12 Indonesian house templates)**, PDF 3-stage ingestion, ECDSA license gate, and telemetry safety. |
+| **🆕 v38.1.0 — X-Ray Fix, `Cek Layak`, `Inspeksi` & Wave 2–3 Engines** | Fixed **double roof (Limas + Gable)** in X-Ray (`structuralAnatomy.js` + `rccStructurePreview.js`), added **`Cek Layak`** (feasibility score/grade + 1-click Auto-Repair) & **`Inspeksi`** (X-Ray + frame-only roof + compact labels) toolbar buttons, **2-way camera sync (`fov: 45`)**, **Tab `Gambar` + Before/After Slider** + IndexedDB **`Rekaman`** history, smooth curved arches & **`niche_arch`** (wood shelves + optional LED), **GLB auto-jamb/architrave filler**, **`wallCeramic` +4 mm overlay**, solid **floor plinth to `Y = 0`**, clearer GLB error badge, and **5 unit-tested pure engines** (`lightSteelRoofCalculator`, `floorPlinthEngine`, `wallCeramicEngine`, `wallFilletEngine`, `steelWarehouseEngine`). *(Note: dedicated Properties Panel / Schedule Modal UI forms for the 5 new engines are planned as follow-on wiring.)* |
+| **🧪 Automated Tests (`81/81 PASS`)** | Covers BIM invariants, L/U/T roofs, DXF/SVG scanner, floor label wall sync, site land engine, MEP auto-wiring & Auto-Connect, RCC Rebar, multi-country codes, Renovation Guard, Visual Revision Diff, Comfort Score, RFQ, compatibility, unified template catalog isolation, **AI Golden Benchmark**, PDF 3-stage ingestion, ECDSA license gate, **X-Ray roof & anatomy parity**, **Wave 2 & 3 engines**, and telemetry safety. |
 
 ---
 
@@ -51,7 +92,7 @@
 
 | Feature / Aspect | **Free / Offline** *(This GitHub Repo)* | **Enterprise Studio Plugin** *(Sold Separately ZIP + `license.json`)* |
 |---|---|---|
-| **Availability** | **Free & Source-Available** | **Sold Separately** (single-company license) |
+| **Availability** | **Free Tier (Offline Core — Proprietary / Non-MIT)** | **Sold Separately** (single-company license) |
 | **2D/3D BIM Editor, Structure, MEP, Pool, Stairs** | ✅ Full (`1:1`) | ✅ Full (`1:1` real-time single-tab sync) |
 | **Standalone `PR4Y Prop Studio` (`public/studio/`)** | ✅ Full Local Mode (`.json`/`.GLB`/`.OBJ`) | ✅ Full Local Mode |
 | **19 Built-in Building Templates (Deep Clone)** | ✅ Included | ✅ Included |
@@ -80,21 +121,22 @@
 
 | # | Section |
 |---|---------|
-| 1 | [What's Included (v38.0.0)](#-whats-included-in-this-offline-repository-v3800) |
-| 2 | [Edition Comparison & Visual Differences](#-edition-comparison-free--offline-vs-enterprise-plugin) |
-| 3 | [About](#-about) |
-| 4 | [Interface Map](#-interface-map) |
-| 5 | [Workflow](#-workflow) |
-| 6 | [Features](#-features) |
-| 7 | [Import & Export Formats](#-import--export-formats) |
-| 8 | [Keyboard Shortcuts](#-keyboard-shortcuts) |
-| 9 | [Installation](#-installation) |
-| 10 | [Running the App](#-running-the-app) |
-| 11 | [Automated Tests](#-automated-tests) |
-| 12 | [Enterprise Plugin Integration (Sold Separately)](#-enterprise-plugin-integration-sold-separately) |
-| 13 | [Tech Stack](#-tech-stack) |
-| 14 | [Important Notes & Security](#-important-notes) |
-| 15 | [Credits & Contact](#-credits--contact) |
+| 1 | [Quick Start (Node.js + Git + Install)](#-quick-start--install-prerequisites-first-nodejs--git--project) |
+| 2 | [What's Included (v38.1.0)](#-whats-included-in-this-offline-repository-v3810) |
+| 3 | [Edition Comparison & Visual Differences](#-edition-comparison-free--offline-vs-enterprise-plugin) |
+| 4 | [About](#-about) |
+| 5 | [Interface Map](#-interface-map) |
+| 6 | [Workflow](#-workflow) |
+| 7 | [Features](#-features) |
+| 8 | [Import & Export Formats](#-import--export-formats) |
+| 9 | [Keyboard Shortcuts](#-keyboard-shortcuts) |
+| 10 | [Installation](#-installation) |
+| 11 | [Running the App](#-running-the-app) |
+| 12 | [Automated Tests](#-automated-tests) |
+| 13 | [Enterprise Plugin Integration (Sold Separately)](#-enterprise-plugin-integration-sold-separately) |
+| 14 | [Tech Stack](#-tech-stack) |
+| 15 | [Important Notes & Security](#-important-notes) |
+| 16 | [Credits & Contact](#-credits--contact) |
 
 ---
 
@@ -199,6 +241,8 @@ BoQ/RAB, Visualization, Documentation & Export
 
 ## 🚀 Installation
 
+> First-time setup? See **[Quick Start (Node.js + Git + Project)](#-quick-start--install-prerequisites-first-nodejs--git--project)** at the top for full download links and OS-specific install steps.
+
 ```bash
 git clone https://github.com/Roryrockinland/3D-PR4Y.git
 cd 3D-PR4Y
@@ -216,7 +260,7 @@ npm run dev        # Development server (http://localhost:5173/)
 npm run dev:fresh  # Dev after clearing Vite cache & dist
 npm run build      # Production build (dist/)
 npm run preview    # Preview production build locally
-npm test           # Run all 42 automated tests
+npm test           # Run all 81 automated tests
 npm run clean      # Remove cache & dist
 ```
 
@@ -226,7 +270,7 @@ npm run clean      # Remove cache & dist
 
 ## 🧪 Automated Tests
 
-Run `npm test` (Node.js native test runner — **42/42 passing**):
+Run `npm test` (Node.js native test runner — **81/81 passing**):
 - **`bim-invariants.test.mjs`** — JSON repair, AI patch, architectural rules, L/U/T roofs, offline sample.
 - **`floorplan-and-offline.test.mjs`** — SVG/DXF parsers, roof detection, multi-floor builder, offline revisions.
 - **`persistence-and-rab.test.mjs`** — `sunPath`, lights, Enterprise state, and BoQ/RAB calculations.
@@ -238,6 +282,8 @@ Run `npm test` (Node.js native test runner — **42/42 passing**):
 - **`template-catalog-unified.test.mjs`** — category classification & client deep-clone isolation.
 - **`ai-golden-benchmark.test.mjs`** — semantic Blueprint, model calibration, `locked` anchor protection, PDF 3-stage ingestion, tropical orientation, budget fit, fallback template, and all **12 built-in Indonesia house templates**.
 - **`visitor-telemetry.test.mjs`** — safe payload builder test (no API keys included).
+- **`xray-roof-and-parity.test.mjs`** — X-Ray single-roof enforcement (no Limas+Gable doubling) and `structuralAnatomy.js` parity checks.
+- **`wave2-and-wave3.test.mjs`** — unit tests for `lightSteelRoofCalculator`, `floorPlinthEngine`, `wallCeramicEngine`, `wallFilletEngine`, `steelWarehouseEngine`, and curved arch geometry.
 
 ---
 
@@ -260,7 +306,7 @@ The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP 
 | **State / Export** | Zustand / web-ifc / xlsx | 4.5.5 / 0.0.64 / 0.18.5 |
 | **Prop Studio** | Standalone Vite + React (`public/studio/`) | Three.js r169 |
 | **Licensing** | Web Crypto (`ECDSA P-256 + SHA-256`) | Native Browser |
-| **Testing** | Node.js Test Runner (`node --test`) | Built-in (`42/42`) |
+| **Testing** | Node.js Test Runner (`node --test`) | Built-in (`81/81`) |
 
 ---
 
@@ -281,7 +327,7 @@ The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP 
 
 ```
   ╔══════════════════════════════════════════════════════╗
-  ║                 3D-PR4Y v38.0.0                      ║
+  ║                 3D-PR4Y v38.1.0                      ║
   ║        Architectural BIM Studio — Offline Core       ║
   ╠══════════════════════════════════════════════════════╣
   ║  Created by  : Rory Prayana                          ║
@@ -297,6 +343,6 @@ The **PR4Y Enterprise Studio** package is distributed separately (pre-built ZIP 
 
 > *"Contact me if you'd like to purchase a PR4Y Enterprise Studio license or request custom features for this software."*
 
-**3D-PR4Y v38.0.0** · Built with ❤️ in Indonesia
+**3D-PR4Y v38.1.0** · Built with ❤️ in Indonesia
 
 </div>

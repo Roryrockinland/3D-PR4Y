@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>3D-PR4Y — 3D Architectural BIM Studio by Rory Prayana</title>
     <style>
       #boot-status { position: fixed; inset: 0; z-index: 99999; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 24px; box-sizing: border-box; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(ellipse at 50% 42%, #102d4a 0%, #071427 42%, #020617 78%); }
@@ -64,12 +64,33 @@
           message.textContent = text + '\n\nOpen F12 → Console and share the error details. There is no need to delete browser project data.';
           box.style.display = 'block';
         }
+        function isSameOriginResource(url) {
+          if (!url) return true;
+          try {
+            return new URL(url, window.location.href).origin === window.location.origin;
+          } catch (_) {
+            return false;
+          }
+        }
         window.addEventListener('error', function (e) {
-          if (e && e.target && e.target.tagName === 'LINK' && e.target.rel === 'icon') return;
+          var target = e && e.target;
+          if (target && target !== window) {
+            var tag = (target.tagName || '').toUpperCase();
+            var src = target.src || target.href || '';
+            // Ignore non-critical tags & third-party scripts (e.g. Cloudflare Web Analytics beacon blocked by CORS/adblocker)
+            if (tag === 'IMG' || tag === 'AUDIO' || tag === 'VIDEO' || tag === 'SOURCE') return;
+            if (tag === 'LINK' && target.rel !== 'stylesheet') return;
+            if (src && !isSameOriginResource(src)) return;
+            if (src.indexOf('cloudflareinsights.com') !== -1) return;
+          }
+          if (e && e.filename && !isSameOriginResource(e.filename)) return;
           showBootErr((e.message || 'Failed to load an application resource.') + (e.filename ? '\nFile: ' + e.filename + ':' + e.lineno + ':' + e.colno : ''));
         }, true);
         window.addEventListener('unhandledrejection', function (e) {
-          showBootErr('Unhandled Promise Rejection: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+          var msg = e && e.reason && e.reason.message ? String(e.reason.message) : String(e && e.reason || '');
+          if (!msg || /AbortError|Failed to fetch|NetworkError|Load failed/i.test(msg)) return;
+          if (e && e.reason && e.reason.stack && e.reason.stack.indexOf('cloudflareinsights.com') !== -1) return;
+          showBootErr('Unhandled Promise Rejection: ' + msg);
         });
         setTimeout(function () {
           if (!hasError && root.childElementCount === 0) {

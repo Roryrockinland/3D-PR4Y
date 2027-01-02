@@ -16,6 +16,11 @@ import {
   detectWebGL2Capabilities,
 } from './materialLibrary';
 import { enterpriseRegistry } from './sceneRegistry';
+import {
+  consumeShadowDirty,
+  markShadowDirty,
+} from '../utils/viewportPerfState';
+import { getOrBuildPmremTexture } from '../utils/pmremCache';
 
 const EnterpriseFilmicShader = {
   uniforms: {
@@ -117,167 +122,146 @@ const STUDIO_GRID_FRAG = /* glsl */ `
 
 function EnterprisePostPipeline({ config, preset, hasClipping }) {
   const { gl, scene, camera, size } = useThree();
-  const composerRef = useRef(null);
-  const passesRef = useRef({});
   const isUltra = config?.quality === 'ultra';
+  const latestRef = useRef({ config, preset, hasClipping, isUltra, size });
+  latestRef.current = { config, preset, hasClipping, isUltra, size };
 
+  // Pre-compile shaders once & register on-demand EffectComposer strictly for Shot HD capture.
+  // Live viewport stays on R3F's single native gl.render(scene, camera) path -> ZERO sky flicker & ~5x faster FPS!
   useEffect(() => {
     if (!gl || !scene || !camera) return;
-    let composer = null;
-    let rt = null;
-    let gtaoPass = null;
-    let bloomPass = null;
-    let gradePass = null;
 
     try {
-      const caps = detectWebGL2Capabilities(gl);
-      const maxDpr = isUltra ? 1.75 : 1.22;
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-      const w = Math.max(1, size.width);
-      const h = Math.max(1, size.height);
-
-      rt = new THREE.WebGLRenderTarget(w * pixelRatio, h * pixelRatio, {
-        type: caps.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
-        samples: caps.isWebGL2 && isUltra ? 4 : 0,
-      });
-
-      composer = new EffectComposer(gl, rt);
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(w, h);
-      composer.addPass(new RenderPass(scene, camera));
-
-      try {
-        const aoScale = isUltra ? 0.72 : 0.45;
-        gtaoPass = new GTAOPass(scene, camera, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
-        gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.updateGtaoMaterial({
-          radius: 0.56,
-          distanceExponent: 1.8,
-          thickness: 1.5,
-          scale: 1.0,
-          samples: isUltra ? 12 : 6,
-        });
-        gtaoPass.blendIntensity = Number(config?.aoStrength ?? preset.aoStrength);
-        gtaoPass.enabled = !hasClipping && Number(config?.aoStrength ?? preset.aoStrength) > 0.01;
-
-        const origGtaoRender = gtaoPass.render.bind(gtaoPass);
-        gtaoPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
-          const hidden = [];
-          scene.traverse((obj) => {
-            if (!obj.visible) return;
-            if (obj.userData?.noGtao) {
-              obj.visible = false;
-              hidden.push(obj);
-              return;
-            }
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              if (
-                mats.some(
-                  (m) => !m || m.visible === false || m.isShaderMaterial || (m.transparent && (m.opacity ?? 1) < 0.85)
-                )
-              ) {
-                obj.visible = false;
-                hidden.push(obj);
-              }
-            }
-          });
-          try {
-            origGtaoRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-          } finally {
-            for (let i = 0; i < hidden.length; i++) hidden[i].visible = true;
-          }
-        };
-        composer.addPass(gtaoPass);
-      } catch {
-        gtaoPass = null;
-      }
-
-      bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(2, Math.floor(w * 0.5)), Math.max(2, Math.floor(h * 0.5))),
-        preset.bloomStrength,
-        0.36,
-        preset.bloomThreshold
-      );
-      bloomPass.enabled = preset.bloomStrength > 0.01;
-      composer.addPass(bloomPass);
-
-      gradePass = new ShaderPass(EnterpriseFilmicShader);
-      gradePass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio);
-      gradePass.uniforms.uContrast.value = preset.contrast;
-      gradePass.uniforms.uSaturation.value = preset.saturation;
-      gradePass.uniforms.uWarmth.value = preset.warmth;
-      gradePass.uniforms.uClarity.value = Number(config?.clarity ?? 0.16);
-      gradePass.uniforms.uVignette.value = preset.vignette;
-      composer.addPass(gradePass);
-
-      composer.addPass(new OutputPass());
-      composerRef.current = composer;
-      passesRef.current = { gtaoPass, bloomPass, gradePass };
-      window.__PR4Y_CINEMA_RENDER__ = () => {
-        if (composerRef.current) composerRef.current.render();
-      };
+      gl.compile?.(scene, camera);
     } catch {
-      composerRef.current = null;
+      // ignore shader compile hint errors
     }
 
+    const runShotHdComposer = () => {
+      const { config: cfg, preset: pr, hasClipping: clip, isUltra: ultra, size: sz } = latestRef.current;
+      let composer = null;
+      let rt = null;
+      let gtaoPass = null;
+      let bloomPass = null;
+      let gradePass = null;
+      try {
+        const caps = detectWebGL2Capabilities(gl);
+        const maxDpr = ultra ? 1.75 : 1.25;
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+        const w = Math.max(1, sz.width || gl.domElement.clientWidth || 1);
+        const h = Math.max(1, sz.height || gl.domElement.clientHeight || 1);
+
+        rt = new THREE.WebGLRenderTarget(Math.floor(w * pixelRatio), Math.floor(h * pixelRatio), {
+          type: caps.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+          samples: 0,
+        });
+
+        composer = new EffectComposer(gl, rt);
+        composer.setPixelRatio(pixelRatio);
+        composer.setSize(w, h);
+        composer.addPass(new RenderPass(scene, camera));
+
+        const aoVal = Number(cfg?.aoStrength ?? pr.aoStrength);
+        if (!clip && aoVal > 0.01) {
+          try {
+            const aoScale = ultra ? 0.5 : 0.4;
+            gtaoPass = new GTAOPass(scene, camera, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
+            gtaoPass.output = GTAOPass.OUTPUT.Default;
+            gtaoPass.updateGtaoMaterial({
+              radius: 0.56,
+              distanceExponent: 1.8,
+              thickness: 1.5,
+              scale: 1.0,
+              samples: ultra ? 8 : 6,
+            });
+            gtaoPass.blendIntensity = aoVal;
+            const skipList = [];
+            scene.traverse((obj) => {
+              if (obj.userData?.noGtao) {
+                skipList.push(obj);
+                return;
+              }
+              if (obj.isMesh && obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                if (
+                  mats.some(
+                    (m) => !m || m.visible === false || m.isShaderMaterial || (m.transparent && (m.opacity ?? 1) < 0.85)
+                  )
+                ) {
+                  skipList.push(obj);
+                }
+              }
+            });
+            const hidden = [];
+            const origGtaoRender = gtaoPass.render.bind(gtaoPass);
+            gtaoPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+              hidden.length = 0;
+              for (let i = 0; i < skipList.length; i++) {
+                const obj = skipList[i];
+                if (obj && obj.visible) {
+                  obj.visible = false;
+                  hidden.push(obj);
+                }
+              }
+              try {
+                origGtaoRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+              } finally {
+                for (let i = 0; i < hidden.length; i++) hidden[i].visible = true;
+              }
+            };
+            composer.addPass(gtaoPass);
+          } catch {
+            gtaoPass = null;
+          }
+        }
+
+        if (pr.bloomStrength > 0.01) {
+          bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(Math.max(2, Math.floor(w * 0.5)), Math.max(2, Math.floor(h * 0.5))),
+            pr.bloomStrength,
+            0.36,
+            pr.bloomThreshold
+          );
+          composer.addPass(bloomPass);
+        }
+
+        gradePass = new ShaderPass(EnterpriseFilmicShader);
+        gradePass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio);
+        gradePass.uniforms.uContrast.value = pr.contrast;
+        gradePass.uniforms.uSaturation.value = pr.saturation;
+        gradePass.uniforms.uWarmth.value = pr.warmth;
+        gradePass.uniforms.uClarity.value = Number(cfg?.clarity ?? 0.16);
+        gradePass.uniforms.uVignette.value = pr.vignette;
+        composer.addPass(gradePass);
+
+        composer.addPass(new OutputPass());
+        gl.shadowMap.needsUpdate = true;
+        composer.render();
+      } catch {
+        gl.setRenderTarget(null);
+        gl.render(scene, camera);
+      } finally {
+        if (gtaoPass && typeof gtaoPass.dispose === 'function') gtaoPass.dispose();
+        if (bloomPass && typeof bloomPass.dispose === 'function') bloomPass.dispose();
+        if (composer && typeof composer.dispose === 'function') composer.dispose();
+        if (rt) rt.dispose();
+        gl.setRenderTarget(null);
+      }
+    };
+
+    window.__PR4Y_CINEMA_RENDER__ = runShotHdComposer;
     return () => {
       window.__PR4Y_CINEMA_RENDER__ = null;
-      if (gtaoPass && typeof gtaoPass.dispose === 'function') gtaoPass.dispose();
-      if (bloomPass && typeof bloomPass.dispose === 'function') bloomPass.dispose();
-      if (composer && typeof composer.dispose === 'function') composer.dispose();
-      if (rt) rt.dispose();
-      composerRef.current = null;
-      passesRef.current = {};
       if (gl) gl.setRenderTarget(null);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gl, scene, camera, isUltra]);
+  }, [gl, scene, camera]);
 
-  useEffect(() => {
-    const composer = composerRef.current;
-    if (!composer) return;
-    const maxDpr = isUltra ? 1.75 : 1.3;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(Math.max(1, size.width), Math.max(1, size.height));
-    if (passesRef.current.gradePass) {
-      passesRef.current.gradePass.uniforms.uResolution.value.set(
-        Math.max(1, size.width) * pixelRatio,
-        Math.max(1, size.height) * pixelRatio
-      );
-    }
-  }, [size.width, size.height, isUltra]);
-
-  useEffect(() => {
-    const { gtaoPass, bloomPass, gradePass } = passesRef.current;
-    const aoVal = Number(config?.aoStrength ?? preset.aoStrength);
-    if (gtaoPass) {
-      gtaoPass.enabled = !hasClipping && aoVal > 0.01;
-      gtaoPass.blendIntensity = aoVal;
-    }
-    if (bloomPass) {
-      bloomPass.enabled = preset.bloomStrength > 0.01;
-      bloomPass.strength = preset.bloomStrength;
-      bloomPass.threshold = preset.bloomThreshold;
-    }
-    if (gradePass) {
-      gradePass.uniforms.uContrast.value = preset.contrast;
-      gradePass.uniforms.uSaturation.value = preset.saturation;
-      gradePass.uniforms.uWarmth.value = preset.warmth;
-      gradePass.uniforms.uClarity.value = Number(config?.clarity ?? 0.16);
-      gradePass.uniforms.uVignette.value = preset.vignette;
-    }
-  }, [config?.aoStrength, config?.clarity, preset, hasClipping]);
-
+  // Priority 0 (NEVER overrides R3F's single native render pass!): updates static shadow map only when dirty.
   useFrame(() => {
-    if (composerRef.current) {
-      composerRef.current.render();
-    } else {
-      gl.setRenderTarget(null);
-      gl.render(scene, camera);
+    if (consumeShadowDirty()) {
+      gl.shadowMap.needsUpdate = true;
     }
-  }, 1);
+  });
 
   return null;
 }
@@ -294,10 +278,19 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
   const showRich = !isXray && (visualStyle === 'shaded' || visualStyle === 'rawBrick');
   const showGrid = config?.showGrid !== false;
 
-  // Sync dirty-node registry cleanly
+  // Sync dirty-node registry cleanly & mark shadow/frame dirty
   useEffect(() => {
     enterpriseRegistry.syncElements(elements);
+    markShadowDirty();
   }, [elements]);
+
+  // Disable continuous shadow map re-renders when camera/scene is idle
+  useEffect(() => {
+    if (!gl) return;
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
+    markShadowDirty();
+  }, [gl]);
 
   // 35mm architectural lens in Enterprise mode
   useEffect(() => {
@@ -379,15 +372,17 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
       }
       if (disposed) return;
       try {
-        const pmrem = new THREE.PMREMGenerator(gl);
-        pmrem.compileEquirectangularShader();
-        const built = buildEnterpriseEnvScene(preset.id);
-        cleanupProc = built.dispose;
-        envRT = pmrem.fromScene(built.envScene, 0.025);
-        pmrem.dispose();
-        scene.environment = envRT.texture;
-        scene.background = new THREE.Color(visualStyle === 'hiddenLine' ? '#f4f7fb' : preset.floor);
-        if ('environmentIntensity' in scene) scene.environmentIntensity = preset.envIntensity;
+        const tex = getOrBuildPmremTexture(
+          gl,
+          `enterprise_${preset.id}`,
+          () => buildEnterpriseEnvScene(preset.id),
+          0.025
+        );
+        if (!disposed) {
+          scene.environment = tex;
+          scene.background = new THREE.Color(visualStyle === 'hiddenLine' ? '#f4f7fb' : preset.floor);
+          if ('environmentIntensity' in scene) scene.environmentIntensity = preset.envIntensity;
+        }
       } catch {
         scene.environment = null;
       }
@@ -474,7 +469,8 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
         dirLightRef.current.shadow.camera.updateProjectionMatrix();
       }
     }
-  }, [bounds.cx, bounds.cz, bounds.halfExtent, dirTarget]);
+    markShadowDirty();
+  }, [bounds.cx, bounds.cz, bounds.halfExtent, config?.sunAzimuth, preset.id, showRich, shadowSize, dirTarget]);
 
   const azRad = ((Number(config?.sunAzimuth) || 0) * Math.PI) / 180;
   const cosA = Math.cos(azRad);
@@ -489,10 +485,16 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
     11,
     -preset.keyPos[0] * 0.65 * sinA - preset.keyPos[2] * 0.65 * cosA + bounds.cz,
   ];
-  const shadowSize = isUltra ? 4096 : 2048;
+  const shadowSize = isUltra ? 2048 : 1024;
   const groundSize = Math.max(180, yardSize * 3);
 
   const isHiddenLine = visualStyle === 'hiddenLine' && !isXray;
+  const skyDomeRef = useRef(null);
+  useFrame(({ camera }) => {
+    if (skyDomeRef.current && showRich) {
+      skyDomeRef.current.position.copy(camera.position);
+    }
+  });
 
   return (
     <group name="pr4y-enterprise-webgl2-stage">
@@ -537,11 +539,13 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
 
       {showRich && (
         <>
-          <mesh userData={{ noGtao: true }}>
-            <sphereGeometry args={[150, 32, 20]} />
+          <mesh ref={skyDomeRef} renderOrder={-1000} frustumCulled={false} userData={{ noGtao: true }}>
+            <sphereGeometry args={[180, 32, 20]} />
             <shaderMaterial
               side={THREE.BackSide}
               depthWrite={false}
+              depthTest={false}
+              fog={false}
               uniforms={skyUniforms}
               vertexShader={`
                 varying vec3 vDir;
@@ -566,7 +570,7 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
           </mesh>
 
           <mesh position={[bounds.cx, -0.055, bounds.cz]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-            <planeGeometry args={[groundSize, groundSize]} />
+            <circleGeometry args={[Math.max(110, groundSize * 0.65), 72]} />
             <meshStandardMaterial color={preset.floor} roughness={0.92} metalness={0.02} />
           </mesh>
 
@@ -578,7 +582,7 @@ export default function EnterpriseStage({ elements = [], yardSize = 64, isXray =
               material={gridShaderMat}
               raycast={() => null}
             >
-              <planeGeometry args={[groundSize, groundSize]} />
+              <circleGeometry args={[Math.max(96, groundSize * 0.56), 72]} />
             </mesh>
           )}
 

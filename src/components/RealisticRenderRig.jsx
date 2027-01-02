@@ -10,6 +10,11 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+  consumeShadowDirty,
+  markShadowDirty,
+} from '../utils/viewportPerfState';
+import { getOrBuildPmremTexture } from '../utils/pmremCache';
 
 /**
  * Custom GLSL V-Ray / Corona Architectural Filmic Color Grading Shader:
@@ -214,204 +219,159 @@ function buildCinemaArchitecturalEnvScene(mood = 'golden') {
  */
 function CinemaVrayPostPipeline({ cinemaConfig, hasClipping, activeMood, graphicsQuality = 'medium' }) {
   const { gl, scene, camera, size } = useThree();
-  const composerRef = useRef(null);
-  const passesRef = useRef({});
   const isBlueHour = activeMood === 'blue_hour';
   const isDaylight = activeMood === 'daylight';
+  const latestRef = useRef({ cinemaConfig, hasClipping, isBlueHour, isDaylight, graphicsQuality, size });
+  latestRef.current = { cinemaConfig, hasClipping, isBlueHour, isDaylight, graphicsQuality, size };
 
+  // Pre-compile shaders once & register on-demand EffectComposer strictly for Shot HD capture.
+  // Live viewport stays on R3F's single native gl.render(scene, camera) path -> ZERO sky flicker & ~5x faster FPS!
   useEffect(() => {
     if (!gl || !scene || !camera) return;
 
-    let composer = null;
-    let rt = null;
-    let gtaoPass = null;
-    let bloomPass = null;
-    let gradePass = null;
-    let outputPass = null;
-
     try {
-      // Adaptive V-Ray GPU resolution: potato laptop (1.0) / balanced (1.25) / high (1.5)
-      const maxDpr = graphicsQuality === 'high' ? 1.5 : graphicsQuality === 'medium' ? 1.25 : 1.0;
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-      const w = Math.max(1, size.width);
-      const h = Math.max(1, size.height);
-
-      // WebGL2 MSAA only on High preset so Intel/Firefox/integrated GPUs stay smooth!
-      const isWebGL2 = Boolean(gl.capabilities?.isWebGL2);
-      const rtSamples = isWebGL2 && graphicsQuality === 'high' ? 2 : 0;
-      rt = new THREE.WebGLRenderTarget(w * pixelRatio, h * pixelRatio, {
-        type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
-        samples: rtSamples,
-      });
-
-      composer = new EffectComposer(gl, rt);
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(w, h);
-
-      const renderPass = new RenderPass(scene, camera);
-      composer.addPass(renderPass);
-
-      // 1. GTAO (adaptive resolution & samples for smooth FPS on low-end laptops & all browsers)
-      try {
-        const aoScale = graphicsQuality === 'high' ? 0.6 : graphicsQuality === 'medium' ? 0.5 : 0.42;
-        const aoSamples = graphicsQuality === 'high' ? 8 : 6;
-        gtaoPass = new GTAOPass(scene, camera, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
-        gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.updateGtaoMaterial({
-          radius: 0.62,
-          distanceExponent: 1.85,
-          thickness: 1.65,
-          scale: 1.0,
-          samples: aoSamples,
-        });
-        gtaoPass.blendIntensity = cinemaConfig?.aoStrength ?? 0.62;
-        gtaoPass.enabled = Boolean(cinemaConfig?.enableAo !== false && !hasClipping);
-
-        // v35.0 FIX: Cegah GTAOPass menggambar bidang raycast tak terlihat (material.visible=false),
-        // Grid, ContactShadows, & kaca transparan sebagai "objek kaca hitam" saat overrideMaterial aktif!
-        const origGtaoRender = gtaoPass.render.bind(gtaoPass);
-        gtaoPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
-          const hiddenForGtao = [];
-          scene.traverse((obj) => {
-            if (!obj.visible) return;
-            if (obj.userData?.noGtao) {
-              obj.visible = false;
-              hiddenForGtao.push(obj);
-              return;
-            }
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              const shouldSkip = mats.some(
-                (m) =>
-                  !m ||
-                  m.visible === false ||
-                  m.isShaderMaterial ||
-                  (m.transparent && (m.opacity ?? 1) < 0.82)
-              );
-              if (shouldSkip) {
-                obj.visible = false;
-                hiddenForGtao.push(obj);
-              }
-            }
-          });
-          try {
-            origGtaoRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-          } finally {
-            for (let hi = 0; hi < hiddenForGtao.length; hi++) {
-              hiddenForGtao[hi].visible = true;
-            }
-          }
-        };
-
-        composer.addPass(gtaoPass);
-      } catch {
-        gtaoPass = null;
-      }
-
-      // 2. #11 Calmer Selective UnrealBloom (seperti frame #15 & #17: glow lembut elegan, tidak membakar dinding!)
-      bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(2, Math.floor(w * 0.5)), Math.max(2, Math.floor(h * 0.5))),
-        cinemaConfig?.bloomStrength ?? 0.12,
-        0.38,
-        isBlueHour ? 0.80 : 0.96
-      );
-      bloomPass.enabled = Boolean(cinemaConfig?.enableBloom !== false);
-      composer.addPass(bloomPass);
-
-      // 3. V-Ray Filmic Color Grading + Subtle Sharpen + Optical Vignette
-      gradePass = new ShaderPass(VrayFilmicGradeShader);
-      gradePass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio);
-      gradePass.uniforms.uContrast.value = cinemaConfig?.contrast ?? 1.09;
-      gradePass.uniforms.uSaturation.value = isBlueHour ? 1.06 : isDaylight ? 1.02 : 1.06;
-      gradePass.uniforms.uVignette.value = cinemaConfig?.vignette ?? 0.14;
-      gradePass.uniforms.uWarmth.value = isBlueHour ? -0.02 : isDaylight ? 0.008 : 0.032;
-      gradePass.uniforms.uSharpness.value = isDaylight ? 0.22 : 0.19;
-      gradePass.enabled = Boolean(cinemaConfig?.enableColorGrade !== false);
-      composer.addPass(gradePass);
-
-      // 4. OutputPass (ACESFilmicToneMapping + sRGB final output)
-      outputPass = new OutputPass();
-      composer.addPass(outputPass);
-
-      composerRef.current = composer;
-      passesRef.current = { gtaoPass, bloomPass, gradePass };
-
-      // Expose ke capture viewport agar screenshot / AI Render membawa hasil V-Ray penuh!
-      window.__PR4Y_CINEMA_RENDER__ = () => {
-        if (composerRef.current) composerRef.current.render();
-      };
+      gl.compile?.(scene, camera);
     } catch {
-      composerRef.current = null;
+      // ignore shader compile hint errors
     }
 
+    const runShotHdComposer = () => {
+      const { cinemaConfig: cfg, hasClipping: clip, isBlueHour: blue, isDaylight: day, graphicsQuality: gfx, size: sz } = latestRef.current;
+      let composer = null;
+      let rt = null;
+      let gtaoPass = null;
+      let bloomPass = null;
+      let gradePass = null;
+      try {
+        const maxDpr = gfx === 'high' ? 1.5 : gfx === 'medium' ? 1.25 : 1.0;
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+        const w = Math.max(1, sz.width || gl.domElement.clientWidth || 1);
+        const h = Math.max(1, sz.height || gl.domElement.clientHeight || 1);
+        const isWebGL2 = Boolean(gl.capabilities?.isWebGL2);
+
+        rt = new THREE.WebGLRenderTarget(Math.floor(w * pixelRatio), Math.floor(h * pixelRatio), {
+          type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+          samples: 0,
+        });
+
+        composer = new EffectComposer(gl, rt);
+        composer.setPixelRatio(pixelRatio);
+        composer.setSize(w, h);
+        composer.addPass(new RenderPass(scene, camera));
+
+        if (cfg?.enableAo !== false && !clip) {
+          try {
+            const aoScale = gfx === 'high' ? 0.5 : 0.4;
+            gtaoPass = new GTAOPass(scene, camera, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
+            gtaoPass.output = GTAOPass.OUTPUT.Default;
+            gtaoPass.updateGtaoMaterial({
+              radius: 0.62,
+              distanceExponent: 1.85,
+              thickness: 1.65,
+              scale: 1.0,
+              samples: gfx === 'high' ? 8 : 6,
+            });
+            gtaoPass.blendIntensity = Number(cfg?.aoStrength ?? 0.62);
+            const skipList = [];
+            scene.traverse((obj) => {
+              if (obj.userData?.noGtao) {
+                skipList.push(obj);
+                return;
+              }
+              if (obj.isMesh && obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                if (
+                  mats.some(
+                    (m) =>
+                      !m ||
+                      m.visible === false ||
+                      m.isShaderMaterial ||
+                      (m.transparent && (m.opacity ?? 1) < 0.82)
+                  )
+                ) {
+                  skipList.push(obj);
+                }
+              }
+            });
+            const hiddenForGtao = [];
+            const origGtaoRender = gtaoPass.render.bind(gtaoPass);
+            gtaoPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+              hiddenForGtao.length = 0;
+              for (let i = 0; i < skipList.length; i++) {
+                const o = skipList[i];
+                if (o && o.visible) {
+                  o.visible = false;
+                  hiddenForGtao.push(o);
+                }
+              }
+              try {
+                origGtaoRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+              } finally {
+                for (let hi = 0; hi < hiddenForGtao.length; hi++) hiddenForGtao[hi].visible = true;
+              }
+            };
+            composer.addPass(gtaoPass);
+          } catch {
+            gtaoPass = null;
+          }
+        }
+
+        if (cfg?.enableBloom !== false) {
+          bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(Math.max(2, Math.floor(w * 0.5)), Math.max(2, Math.floor(h * 0.5))),
+            Number(cfg?.bloomStrength ?? 0.12),
+            0.38,
+            blue ? 0.80 : 0.96
+          );
+          composer.addPass(bloomPass);
+        }
+
+        if (cfg?.enableColorGrade !== false) {
+          gradePass = new ShaderPass(VrayFilmicGradeShader);
+          gradePass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio);
+          gradePass.uniforms.uContrast.value = Number(cfg?.contrast ?? 1.09);
+          gradePass.uniforms.uSaturation.value = blue ? 1.06 : day ? 1.02 : 1.06;
+          gradePass.uniforms.uVignette.value = Number(cfg?.vignette ?? 0.14);
+          gradePass.uniforms.uWarmth.value = blue ? -0.02 : day ? 0.008 : 0.032;
+          gradePass.uniforms.uSharpness.value = day ? 0.22 : 0.19;
+          composer.addPass(gradePass);
+        }
+
+        composer.addPass(new OutputPass());
+        gl.shadowMap.needsUpdate = true;
+        composer.render();
+      } catch {
+        gl.setRenderTarget(null);
+        gl.render(scene, camera);
+      } finally {
+        if (gtaoPass && typeof gtaoPass.dispose === 'function') gtaoPass.dispose();
+        if (bloomPass && typeof bloomPass.dispose === 'function') bloomPass.dispose();
+        if (composer && typeof composer.dispose === 'function') composer.dispose();
+        if (rt) rt.dispose();
+        gl.setRenderTarget(null);
+      }
+    };
+
+    window.__PR4Y_CINEMA_RENDER__ = runShotHdComposer;
     return () => {
       window.__PR4Y_CINEMA_RENDER__ = null;
-      if (gtaoPass && typeof gtaoPass.dispose === 'function') gtaoPass.dispose();
-      if (bloomPass && typeof bloomPass.dispose === 'function') bloomPass.dispose();
-      if (composer && typeof composer.dispose === 'function') composer.dispose();
-      if (rt) rt.dispose();
-      composerRef.current = null;
-      passesRef.current = {};
       if (gl) gl.setRenderTarget(null);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, camera]);
 
-  // Resize composer cleanly
-  useEffect(() => {
-    const composer = composerRef.current;
-    if (!composer) return;
-    const maxDpr = graphicsQuality === 'high' ? 1.5 : graphicsQuality === 'medium' ? 1.25 : 1.0;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(Math.max(1, size.width), Math.max(1, size.height));
-    if (passesRef.current.gradePass) {
-      passesRef.current.gradePass.uniforms.uResolution.value.set(
-        Math.max(1, size.width) * pixelRatio,
-        Math.max(1, size.height) * pixelRatio
-      );
-    }
-  }, [size.width, size.height, graphicsQuality]);
-
-  // Live-update Cinema / V-Ray parameters without recreating WebGL buffers!
-  useEffect(() => {
-    const { gtaoPass, bloomPass, gradePass } = passesRef.current;
-    if (gtaoPass) {
-      gtaoPass.enabled = Boolean(cinemaConfig?.enableAo !== false && !hasClipping);
-      gtaoPass.blendIntensity = Number(cinemaConfig?.aoStrength ?? 0.62);
-    }
-    if (bloomPass) {
-      bloomPass.enabled = Boolean(cinemaConfig?.enableBloom !== false);
-      bloomPass.strength = Number(cinemaConfig?.bloomStrength ?? 0.12);
-      bloomPass.radius = 0.38;
-      bloomPass.threshold = isBlueHour ? 0.80 : 0.96;
-    }
-    if (gradePass) {
-      gradePass.enabled = Boolean(cinemaConfig?.enableColorGrade !== false);
-      gradePass.uniforms.uContrast.value = Number(cinemaConfig?.contrast ?? 1.09);
-      gradePass.uniforms.uVignette.value = Number(cinemaConfig?.vignette ?? 0.14);
-      gradePass.uniforms.uWarmth.value = isBlueHour ? -0.02 : isDaylight ? 0.008 : 0.032;
-      gradePass.uniforms.uSaturation.value = isBlueHour ? 1.06 : isDaylight ? 1.02 : 1.06;
-      gradePass.uniforms.uSharpness.value = isDaylight ? 0.22 : 0.19;
-    }
-  }, [cinemaConfig, hasClipping, isBlueHour, isDaylight]);
-
-  // Take over final render pass ONLY while Cinema / V-Ray mode is mounted
+  // Priority 0 (NEVER overrides R3F's single native render pass!): updates static shadow map only when dirty.
   useFrame(() => {
-    if (composerRef.current) {
-      composerRef.current.render();
-    } else {
-      gl.setRenderTarget(null);
-      gl.render(scene, camera);
+    if (consumeShadowDirty()) {
+      gl.shadowMap.needsUpdate = true;
     }
-  }, 1);
+  });
 
   return null;
 }
 
 /**
  * Mesin Grafik 3D-PR4Y v33.0:
- * - renderQualityMode === 'standard'    : Gambar Kerja 3D Biasa (Ringan, cepat, tanpa beban Post-Processing GPU)
+ * - renderQualityMode === 'standard'    : 3D Biasa (Ringan & Instan: ACES 1.15, Rim Light, FogExp2, tanpa Bloom/EffectComposer)
  * - renderQualityMode === 'cinema_vray' : Realistik Tingkat Sinematik (Cinema / V-Ray Look — Memerlukan GPU Kinerja Lebih!)
  */
 // v37.5-POTATO-SAFE-OPTIN: Efek fotorealistis berat dinonaktifkan secara default (Opt-In saja)
@@ -451,7 +411,10 @@ function RealisticRenderRigInner({
   useEffect(() => {
     if (!gl || !scene) return;
     gl.shadowMap.enabled = true;
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
     gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    markShadowDirty();
     gl.toneMapping = THREE.ACESFilmicToneMapping;
     gl.outputColorSpace = THREE.SRGBColorSpace;
     const baseExp = Number(cinemaConfig?.exposure ?? 0.90);
@@ -461,7 +424,7 @@ function RealisticRenderRigInner({
       ? Math.min(1.05, isBlueHour ? baseExp * 1.02 : baseExp)
       : isNight
       ? 0.94
-      : 1.04;
+      : 1.15;
   }, [gl, scene, isXray, isNight, isBlueHour, isCinema, cinemaConfig?.exposure]);
 
   useEffect(() => {
@@ -470,54 +433,41 @@ function RealisticRenderRigInner({
       return;
     }
 
-    let pmrem = null;
-    let envRT = null;
-    let cleanupEnvScene = null;
-
-    try {
-      pmrem = new THREE.PMREMGenerator(gl);
-      pmrem.compileEquirectangularShader();
-
-      if (isCinema) {
-        // V-Ray Architectural HDRI Studio + Sky Dome Environment (3 Moods)
-        const built = buildCinemaArchitecturalEnvScene(activeMood);
-        envRT = pmrem.fromScene(built.envScene, 0.03);
-        cleanupEnvScene = built.dispose;
-        scene.environment = envRT.texture;
-        scene.background = new THREE.Color(
-          isBlueHour ? '#091124' : isDaylight ? '#7e8894' : '#7c7872'
-        );
-        if ('environmentIntensity' in scene) {
-          scene.environmentIntensity = isBlueHour ? 0.44 : isDaylight ? 0.48 : 0.52;
-        }
-      } else {
-        // Mode 3D Biasa: RoomEnvironment ringan secukupnya agar logam tidak hitam pekat
-        const roomEnv = new RoomEnvironment();
-        envRT = pmrem.fromScene(roomEnv, 0.06);
-        cleanupEnvScene = () => {
-          if (typeof roomEnv.dispose === 'function') roomEnv.dispose();
-        };
-        scene.environment = envRT.texture;
-        scene.background = null;
-        if ('environmentIntensity' in scene) {
-          scene.environmentIntensity = isNight ? 0.32 : 0.55;
-        }
+    if (isCinema) {
+      const tex = getOrBuildPmremTexture(
+        gl,
+        `cinema_${activeMood}`,
+        () => buildCinemaArchitecturalEnvScene(activeMood),
+        0.03
+      );
+      scene.environment = tex;
+      scene.background = new THREE.Color(
+        isBlueHour ? '#091124' : isDaylight ? '#7e8894' : '#7c7872'
+      );
+      if ('environmentIntensity' in scene) {
+        scene.environmentIntensity = isBlueHour ? 0.44 : isDaylight ? 0.48 : 0.52;
       }
-    } catch {
-      scene.environment = null;
+    } else {
+      const tex = getOrBuildPmremTexture(
+        gl,
+        'standard_room',
+        () => {
+          const roomEnv = new RoomEnvironment();
+          return { envScene: roomEnv, dispose: () => roomEnv.dispose?.() };
+        },
+        0.06
+      );
+      scene.environment = tex;
       scene.background = null;
+      if ('environmentIntensity' in scene) {
+        scene.environmentIntensity = isNight ? 0.32 : 0.55;
+      }
     }
 
     return () => {
-      if (scene && scene.environment === envRT?.texture) {
-        scene.environment = null;
-      }
       if (scene && isCinema) {
         scene.background = null;
       }
-      if (envRT) envRT.dispose();
-      if (cleanupEnvScene) cleanupEnvScene();
-      if (pmrem) pmrem.dispose();
     };
   }, [gl, scene, isCinema, isXray, isNight, isBlueHour, isDaylight, activeMood, visualStyle]);
 

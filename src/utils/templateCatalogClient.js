@@ -28,6 +28,31 @@ export const CATEGORY_LABEL_MAP = {
   lainnya: 'Lainnya',
 };
 
+export const TEMPLATE_COUNTRIES = [
+  { id: 'all', label: 'Semua Negara' },
+  { id: 'Indonesia', label: 'Indonesia' },
+  { id: 'Amerika', label: 'Amerika' },
+  { id: 'Eropa', label: 'Eropa' },
+  { id: 'Asia', label: 'Asia' },
+  { id: 'Timur Tengah', label: 'Timur Tengah' },
+  { id: 'Australia', label: 'Australia' },
+  { id: 'Amerika Latin', label: 'Amerika Latin' },
+  { id: 'Global', label: 'Global' },
+];
+
+export function inferTemplateCountry(tpl = {}) {
+  const explicit = String(tpl.country || tpl.region || '').trim();
+  if (explicit) return explicit;
+  const haystack = `${tpl.id || ''} ${tpl.name || ''} ${tpl.tag || ''}`.toLowerCase();
+  if (/american|craftsman|midcentury|us_/.test(haystack)) return 'Amerika';
+  if (/scandi|skandinavia|nordic|eropa|mediterran|eu_/.test(haystack)) return 'Eropa';
+  if (/japandi|japan|zen|korea|asia|jp_/.test(haystack)) return 'Asia';
+  if (/arab|desert|timur tengah|middle/.test(haystack)) return 'Timur Tengah';
+  if (/australia|coastal|au_/.test(haystack)) return 'Australia';
+  if (/latin|mexic|brazil|hacienda|la_/.test(haystack)) return 'Amerika Latin';
+  return 'Indonesia';
+}
+
 export function inferTemplateCategory(tpl = {}) {
   const explicit = String(tpl.category || '').toLowerCase();
   if (['rumah', 'ruko', 'kos', 'gedung', 'komersial', 'lainnya'].includes(explicit)) {
@@ -81,6 +106,8 @@ export function mergeTemplateCatalog({
       subtitle: ct.subtitle || `${ct.stories || 1} Lantai • ${ct.areaM2 || '-'} m²`,
       description: ct.description || '',
       category: inferTemplateCategory(ct),
+      country: inferTemplateCountry(ct),
+      displayMode: ct.displayMode || 'both',
       tag: ct.tag || 'Admin',
       stories: Number(ct.stories) || 1,
       areaM2: Number(ct.areaM2) || 0,
@@ -111,6 +138,8 @@ export function mergeTemplateCatalog({
       subtitle: ov?.subtitle || tpl.badge || `${tpl.stories || 1} Lantai • LB ${tpl.buildingAreaM2 || '-'} m²`,
       description: ov?.description || tpl.description || '',
       category: ov?.category || inferTemplateCategory(tpl),
+      country: ov?.country || inferTemplateCountry(tpl),
+      displayMode: ov?.displayMode || 'both',
       tag: ov?.tag || tpl.styleTag || 'Full Furnitur',
       stories: Number(ov?.stories ?? tpl.stories) || 1,
       areaM2: Number(ov?.areaM2 ?? tpl.buildingAreaM2) || 0,
@@ -147,6 +176,8 @@ export function mergeTemplateCatalog({
       subtitle: ov?.subtitle || tpl.subtitle || `${tpl.stories || 1} Lantai • ${tpl.areaM2 || '-'} m²`,
       description: ov?.description || tpl.description || '',
       category: ov?.category || inferTemplateCategory(tpl),
+      country: ov?.country || inferTemplateCountry(tpl),
+      displayMode: ov?.displayMode || 'both',
       tag: ov?.tag || tpl.tag || 'Siap Pakai',
       stories: Number(ov?.stories ?? tpl.stories) || 1,
       areaM2: Number(ov?.areaM2 ?? tpl.areaM2) || 0,

@@ -77,6 +77,7 @@ function localAiDevProxyPlugin() {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), localAiDevProxyPlugin()],
   optimizeDeps: {
     include: ['react', 'react-dom', 'three', 'zustand', 'lucide-react'],

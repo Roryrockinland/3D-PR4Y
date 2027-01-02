@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { getRoofLocalCorners, computeRoofRidgeLocalPoints } from './roofGeometry';
+import {
+  getRoofLocalCorners,
+  computeRoofRidgeLocalPoints,
+  getLShapeRoofSpec,
+  getUShapeRoofSpec,
+  getTShapeRoofSpec,
+} from './roofGeometry';
 import { isCurvedWall, getWallCurveParams, sampleWallCurveAtU } from './curvedWallGeometry';
 import { isPointInsideAnyCutout } from './stairwellEngine';
 
@@ -499,8 +505,32 @@ export function buildStructuralAnatomyGeometries(element, hostedOpenings = [], s
       // 2. Balok Nok / Lembah Tengah Utama
       primary.addBarBetween(R0, R1, 0.065);
 
-      // 3. Jurai Luar (Hip rafters) untuk Hip / Mansard
-      if (style === 'hip' || style === 'mansard') {
+      // 2.5 Atap Komposit L / U / T (Jurai Luar, Nok, Talang Jurai Dalam & Rangka Tepi)
+      if (style === 'l_hip' || style === 'l_gable' || style === 'u_hip' || style === 't_hip') {
+        const spec =
+          style === 'u_hip'
+            ? getUShapeRoofSpec(w, h, d, { wingWidthRatio: element.wingWidthRatio, wingDepthRatio: element.wingDepthRatio })
+            : style === 't_hip'
+            ? getTShapeRoofSpec(w, h, d, { wingWidthRatio: element.wingWidthRatio, wingDepthRatio: element.wingDepthRatio })
+            : getLShapeRoofSpec(w, h, d, { roofStyle: style, wingWidthRatio: element.wingWidthRatio, wingDepthRatio: element.wingDepthRatio });
+        const ptsXZ = spec.cornersXZ || [];
+        for (let k = 0; k < ptsXZ.length; k++) {
+          const a = ptsXZ[k];
+          const b = ptsXZ[(k + 1) % ptsXZ.length];
+          primary.addBarBetween([a[0], yBase, a[1]], [b[0], yBase, b[1]], 0.055);
+        }
+        for (const [a, b] of spec.ridgeSegments || []) primary.addBarBetween(a, b, 0.065);
+        for (const [a, b] of spec.hipSegments || []) primary.addBarBetween(a, b, 0.055);
+        for (const [a, b] of spec.valleySegments || []) secondary.addBarBetween(a, b, 0.05);
+        // Reng / gording horizontal sejajar tiap sisi bawah ke ridge/hip
+        const yMid1 = yBase + (h * 0.35);
+        const yMid2 = yBase + (h * 0.7);
+        for (const [a, b] of spec.hipSegments || []) {
+          secondary.addBarBetween([a[0], yBase, a[2]], [a[0] + (b[0] - a[0]) * 0.35, yMid1, a[2] + (b[2] - a[2]) * 0.35], 0.028);
+          secondary.addBarBetween([a[0] + (b[0] - a[0]) * 0.35, yMid1, a[2] + (b[2] - a[2]) * 0.35], [a[0] + (b[0] - a[0]) * 0.7, yMid2, a[2] + (b[2] - a[2]) * 0.7], 0.028);
+        }
+      } else if (style === 'hip' || style === 'mansard') {
+        // Kuda-kuda utama HANYA sepanjang bentang nok (R0..R1) — tidak ada ujung segitiga gable nongol!
         if (ridgeAxis === 'x') {
           primary.addBarBetween([cs[0][0], yBase, cs[0][1]], R0, 0.055);
           primary.addBarBetween([cs[3][0], yBase, cs[3][1]], R0, 0.055);
@@ -512,66 +542,106 @@ export function buildStructuralAnatomyGeometries(element, hostedOpenings = [], s
           primary.addBarBetween([cs[2][0], yBase, cs[2][1]], R1, 0.055);
           primary.addBarBetween([cs[3][0], yBase, cs[3][1]], R1, 0.055);
         }
-      }
 
-      // 4. Deretan Kuda-Kuda Truss (Kasau + Balok Tarik + Tiang Makelar + Diagonal Web) setiap ~1.25m
-      const spanAlong = ridgeAxis === 'x' ? w : d;
-      const trussCount = Math.max(3, Math.min(10, Math.round(spanAlong / 1.35) + 1));
-
-      for (let i = 0; i < trussCount; i++) {
-        const t = i / (trussCount - 1);
-        const sideA2 = ridgeAxis === 'x' ? lerp2(cs[0], cs[1], t) : lerp2(cs[0], cs[3], t);
-        const sideB2 = ridgeAxis === 'x' ? lerp2(cs[3], cs[2], t) : lerp2(cs[1], cs[2], t);
-        const pA = [sideA2[0], yBase, sideA2[1]];
-        const pB = [sideB2[0], yBase, sideB2[1]];
-        const pMidBase = lerp3(pA, pB, 0.5);
-
-        if (style === 'shed') {
-          const topA = [sideA2[0], hh - 0.06, sideA2[1]];
-          const topB = [sideB2[0], yBase + 0.16, sideB2[1]];
+        const spacingM = Math.max(0.75, Math.min(2.0, (Number(element.trussSpacingCm) || 120) / 100));
+        const ridgeLen = Math.hypot(R1[0] - R0[0], R1[2] - R0[2]);
+        const mainCount = Math.max(2, Math.min(10, Math.round(ridgeLen / spacingM) + 1));
+        for (let i = 0; i < mainCount; i++) {
+          const u = mainCount === 1 ? 0.5 : i / (mainCount - 1);
+          const pPeak = lerp3(R0, R1, u);
+          const pA = ridgeAxis === 'x' ? [pPeak[0], yBase, cs[0][1]] : [cs[0][0], yBase, pPeak[2]];
+          const pB = ridgeAxis === 'x' ? [pPeak[0], yBase, cs[3][1]] : [cs[1][0], yBase, pPeak[2]];
+          const pMid = lerp3(pA, pB, 0.5);
           primary.addBarBetween(pA, pB, 0.045);
-          primary.addBarBetween(topA, topB, 0.05);
-          primary.addBarBetween(pA, topA, 0.045);
-          secondary.addBarBetween(pMidBase, lerp3(topA, topB, 0.5), 0.03);
-          secondary.addBarBetween(pA, lerp3(topA, topB, 0.5), 0.025);
-        } else if (style === 'butterfly') {
-          const topA = [sideA2[0], hh - 0.05, sideA2[1]];
-          const topB = [sideB2[0], hh - 0.05, sideB2[1]];
-          const pVal = lerp3(R0, R1, t);
-          primary.addBarBetween(pA, pB, 0.045);
-          primary.addBarBetween(topA, pVal, 0.052);
-          primary.addBarBetween(topB, pVal, 0.052);
-          primary.addBarBetween(pA, topA, 0.045);
-          primary.addBarBetween(pB, topB, 0.045);
-          secondary.addBarBetween(pMidBase, pVal, 0.032);
-        } else {
-          // Gable / Hip / Gambrel / Mansard Truss
-          const pPeak = lerp3(R0, R1, t);
-          // Balok tarik horizontal bawah (Tie Beam)
-          primary.addBarBetween(pA, pB, 0.045);
-          // Kasau miring kiri & kanan (Rafters)
           primary.addBarBetween(pA, pPeak, 0.05);
           primary.addBarBetween(pB, pPeak, 0.05);
-          // Tiang makelar vertikal tengah (King Post)
-          secondary.addBarBetween(pMidBase, pPeak, 0.035);
-          // Batang diagonal truss (Web Struts)
-          secondary.addBarBetween(pMidBase, lerp3(pA, pPeak, 0.5), 0.026);
-          secondary.addBarBetween(pMidBase, lerp3(pB, pPeak, 0.5), 0.026);
+          secondary.addBarBetween(pMid, pPeak, 0.032);
+          secondary.addBarBetween(pMid, lerp3(pA, pPeak, 0.5), 0.025);
+          secondary.addBarBetween(pMid, lerp3(pB, pPeak, 0.5), 0.025);
         }
-      }
 
-      // 5. Gording / Purlin Horizontal di sepanjang kedua lereng atap
-      for (const f of [0.35, 0.7]) {
-        const g1A = lerp3([cs[0][0], yBase, cs[0][1]], R0, f);
-        const g1B = lerp3([cs[1][0], yBase, cs[1][1]], R1, f);
-        const g2A = lerp3([cs[3][0], yBase, cs[3][1]], R0, f);
-        const g2B = lerp3([cs[2][0], yBase, cs[2][1]], R1, f);
-        if (ridgeAxis === 'x') {
-          secondary.addBarBetween(g1A, g1B, 0.03);
-          secondary.addBarBetween(g2A, g2B, 0.03);
-        } else {
-          secondary.addBarBetween(lerp3([cs[0][0], yBase, cs[0][1]], R0, f), lerp3([cs[3][0], yBase, cs[3][1]], R1, f), 0.03);
-          secondary.addBarBetween(lerp3([cs[1][0], yBase, cs[1][1]], R0, f), lerp3([cs[2][0], yBase, cs[2][1]], R1, f), 0.03);
+        // Jack rafters (kuda-kuda setengah) pada kedua lereng segitiga Limas!
+        const endFaces =
+          ridgeAxis === 'x'
+            ? [
+                { r: R0, cA: [cs[0][0], yBase, cs[0][1]], cB: [cs[3][0], yBase, cs[3][1]] },
+                { r: R1, cA: [cs[1][0], yBase, cs[1][1]], cB: [cs[2][0], yBase, cs[2][1]] },
+              ]
+            : [
+                { r: R0, cA: [cs[0][0], yBase, cs[0][1]], cB: [cs[1][0], yBase, cs[1][1]] },
+                { r: R1, cA: [cs[3][0], yBase, cs[3][1]], cB: [cs[2][0], yBase, cs[2][1]] },
+              ];
+        for (const face of endFaces) {
+          for (const frac of [0.25, 0.5, 0.75]) {
+            const pEdge = lerp3(face.cA, face.cB, frac);
+            const pJurai = frac <= 0.5 ? lerp3(face.cA, face.r, frac * 2) : lerp3(face.cB, face.r, (1 - frac) * 2);
+            secondary.addBarBetween(pEdge, pJurai, 0.03);
+          }
+        }
+
+        // Reng / Gording horizontal di ke-4 bidang miring Limas!
+        for (const f of [0.33, 0.66]) {
+          const k0 = lerp3([cs[0][0], yBase, cs[0][1]], R0, f);
+          const k1 = lerp3([cs[1][0], yBase, cs[1][1]], ridgeAxis === 'x' ? R1 : R0, f);
+          const k2 = lerp3([cs[2][0], yBase, cs[2][1]], R1, f);
+          const k3 = lerp3([cs[3][0], yBase, cs[3][1]], ridgeAxis === 'x' ? R0 : R1, f);
+          secondary.addBarBetween(k0, k1, 0.028);
+          secondary.addBarBetween(k1, k2, 0.028);
+          secondary.addBarBetween(k2, k3, 0.028);
+          secondary.addBarBetween(k3, k0, 0.028);
+        }
+      } else {
+        // 4. Deretan Kuda-Kuda Truss (Gable, Gambrel, Butterfly, Shed)
+        const spanAlong = ridgeAxis === 'x' ? w : d;
+        const spacingM = Math.max(0.75, Math.min(2.0, (Number(element.trussSpacingCm) || 120) / 100));
+        const trussCount = Math.max(3, Math.min(12, Math.round(spanAlong / spacingM) + 1));
+
+        for (let i = 0; i < trussCount; i++) {
+          const t = i / (trussCount - 1);
+          const sideA2 = ridgeAxis === 'x' ? lerp2(cs[0], cs[1], t) : lerp2(cs[0], cs[3], t);
+          const sideB2 = ridgeAxis === 'x' ? lerp2(cs[3], cs[2], t) : lerp2(cs[1], cs[2], t);
+          const pA = [sideA2[0], yBase, sideA2[1]];
+          const pB = [sideB2[0], yBase, sideB2[1]];
+          const pMidBase = lerp3(pA, pB, 0.5);
+
+          if (style === 'shed') {
+            const topA = [sideA2[0], hh - 0.06, sideA2[1]];
+            const topB = [sideB2[0], yBase + 0.16, sideB2[1]];
+            primary.addBarBetween(pA, pB, 0.045);
+            primary.addBarBetween(topA, topB, 0.05);
+            primary.addBarBetween(pA, topA, 0.045);
+            secondary.addBarBetween(pMidBase, lerp3(topA, topB, 0.5), 0.03);
+            secondary.addBarBetween(pA, lerp3(topA, topB, 0.5), 0.025);
+          } else if (style === 'butterfly') {
+            const topA = [sideA2[0], hh - 0.05, sideA2[1]];
+            const topB = [sideB2[0], hh - 0.05, sideB2[1]];
+            const pVal = lerp3(R0, R1, t);
+            primary.addBarBetween(pA, pB, 0.045);
+            primary.addBarBetween(topA, pVal, 0.052);
+            primary.addBarBetween(topB, pVal, 0.052);
+            primary.addBarBetween(pA, topA, 0.045);
+            primary.addBarBetween(pB, topB, 0.045);
+            secondary.addBarBetween(pMidBase, pVal, 0.032);
+          } else {
+            const pPeak = lerp3(R0, R1, t);
+            primary.addBarBetween(pA, pB, 0.045);
+            primary.addBarBetween(pA, pPeak, 0.05);
+            primary.addBarBetween(pB, pPeak, 0.05);
+            secondary.addBarBetween(pMidBase, pPeak, 0.035);
+            secondary.addBarBetween(pMidBase, lerp3(pA, pPeak, 0.5), 0.026);
+            secondary.addBarBetween(pMidBase, lerp3(pB, pPeak, 0.5), 0.026);
+          }
+        }
+
+        // 5. Gording / Purlin Horizontal di sepanjang kedua lereng atap
+        for (const f of [0.35, 0.7]) {
+          if (ridgeAxis === 'x') {
+            secondary.addBarBetween(lerp3([cs[0][0], yBase, cs[0][1]], R0, f), lerp3([cs[1][0], yBase, cs[1][1]], R1, f), 0.03);
+            secondary.addBarBetween(lerp3([cs[3][0], yBase, cs[3][1]], R0, f), lerp3([cs[2][0], yBase, cs[2][1]], R1, f), 0.03);
+          } else {
+            secondary.addBarBetween(lerp3([cs[0][0], yBase, cs[0][1]], R0, f), lerp3([cs[3][0], yBase, cs[3][1]], R1, f), 0.03);
+            secondary.addBarBetween(lerp3([cs[1][0], yBase, cs[1][1]], R0, f), lerp3([cs[2][0], yBase, cs[2][1]], R1, f), 0.03);
+          }
         }
       }
     }

@@ -25,7 +25,7 @@ export function isRoundOculusOpening(opening) {
 function createArchShape(w, h, archHeight) {
   const hw = w / 2;
   const hh = h / 2;
-  const ah = Math.min(h * 0.49, Math.max(0.12, archHeight));
+  const ah = Math.min(h * 0.5, Math.max(0.12, archHeight));
   const springY = hh - ah;
 
   const shape = new THREE.Shape();
@@ -57,7 +57,7 @@ export function buildArchedFrameGeometry(w, h, depth, frameT = 0.065, archRatio 
   hole.closePath();
   outer.holes.push(hole);
 
-  const g = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 24 });
+  const g = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 36 });
   g.translate(0, 0, -depth / 2);
   g.computeVertexNormals();
   return g;
@@ -100,7 +100,7 @@ export function buildHalfArchDoorLeafGeometry(halfW, h, thick, archHeight, side 
 export function buildArchPaneGeometry(w, h, thick, archRatio = 0.35) {
   const ah = Math.min(w / 2, h * archRatio);
   const shape = createArchShape(w, h, ah);
-  const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 24 });
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 36 });
   g.translate(0, 0, -thick / 2);
   g.computeVertexNormals();
   return g;

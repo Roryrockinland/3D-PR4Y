@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import RibbonToolbar from './components/RibbonToolbar';
+import AnnouncementBanner3D from './components/AnnouncementBanner3D';
 import UiPolishAndBilingualBridge from './components/UiPolishAndBilingualBridge';
 const AiArchitectModal = React.lazy(() => import('./components/AiArchitectModal'));
 const FloorplanScannerModal = React.lazy(() => import('./components/FloorplanScannerModal'));
@@ -426,6 +427,7 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+      <AnnouncementBanner3D />
       <RibbonToolbar />
 
       <main className="relative flex-1 flex min-h-0 min-w-0 overflow-hidden">

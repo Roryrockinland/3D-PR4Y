@@ -136,7 +136,14 @@ export default function SengRoof3DMesh({ element, isSelected, isXray, isHiddenLi
   const tileGapMm = Math.max(0, Math.min(30, Number(element.tileGapMm ?? 0)));
   const tileTonalVariation = element.tileTonalVariation !== false;
 
-  const inspectMode = forceShowFrame && explodeCoverExtraY > 0.05 ? 'solid' : isXray ? 'xray' : element.roofInspectMode || 'solid';
+  const inspectMode =
+    element.roofCoveringVisible === false
+      ? 'frame_only'
+      : forceShowFrame && explodeCoverExtraY > 0.05
+      ? 'solid'
+      : isXray
+      ? 'xray'
+      : element.roofInspectMode || 'solid';
   const isCutaway = inspectMode === 'cutaway';
   const isFrameOnly = inspectMode === 'frame_only';
   const isRoofXray = inspectMode === 'xray' || isXray;

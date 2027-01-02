@@ -9,7 +9,11 @@
  * and fits the model bounding box 1:1 to element [w, h, d] without modifying RAB or coordinates.
  */
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {
+  createEnhancedGltfLoader,
+  enhanceEmbeddedPbrMaterial,
+  ensureGlbGeometryIntegrity,
+} from '../utils/glbMeshIntegrity';
 import {
   CATALOG_REPO,
   CATALOG_BRANCH,
@@ -173,12 +177,10 @@ export function upgradeGlbMaterialsForEnterprise(root, maxAnisotropy = 8, preset
         cloned.roughness = 0.84;
         cloned.metalness = 0.04;
       } else {
-        if (cloned.map) cloned.map.anisotropy = Math.min(16, maxAnisotropy);
-        if (cloned.normalMap) cloned.normalMap.anisotropy = Math.min(16, maxAnisotropy);
-        if (cloned.roughnessMap) cloned.roughnessMap.anisotropy = Math.min(16, maxAnisotropy);
-        if ('envMapIntensity' in cloned) {
-          cloned.envMapIntensity = isTwilight ? 0.95 : 1.15;
-        }
+        enhanceEmbeddedPbrMaterial(cloned, {
+          maxAnisotropy: Math.min(16, maxAnisotropy),
+          envMapIntensity: isTwilight ? 0.95 : 1.25,
+        });
       }
       cloned.needsUpdate = true;
       return cloned;
@@ -189,22 +191,25 @@ export function upgradeGlbMaterialsForEnterprise(root, maxAnisotropy = 8, preset
 }
 
 /**
- * Loads, caches, clones, fits to [w, h, d], and upgrades a GLB model for Enterprise mode.
+ * Loads, caches, clones, fits to [w, h, d], verifies outward normals,
+ * and upgrades a GLB model for Enterprise mode.
  */
-export async function loadEnterpriseGlb(url, targetDims = [1, 2, 0.2], gl = null, preset = 'atelier_day') {
+export async function loadEnterpriseGlb(url, targetDims = [1, 2, 0.2], gl = null, preset = 'atelier_day', { uniformScale = false } = {}) {
   if (!url) return null;
   let baseScene = glbSceneCache.get(url);
 
   if (!baseScene) {
     let p = glbPromiseCache.get(url);
     if (!p) {
-      const loader = new GLTFLoader();
+      const loader = createEnhancedGltfLoader();
       p = new Promise((resolve, reject) => {
         loader.load(
           url,
           (gltf) => {
-            glbSceneCache.set(url, gltf.scene);
-            resolve(gltf.scene);
+            const sceneRoot = gltf.scene || gltf.scenes?.[0];
+            if (sceneRoot) ensureGlbGeometryIntegrity(sceneRoot);
+            glbSceneCache.set(url, sceneRoot);
+            resolve(sceneRoot);
           },
           undefined,
           (err) => reject(err)
@@ -235,9 +240,15 @@ export async function loadEnterpriseGlb(url, targetDims = [1, 2, 0.2], gl = null
   box.getCenter(center);
 
   const [tw = 1, th = 2, td = 0.2] = targetDims;
-  const sx = size.x > 0.001 ? tw / size.x : 1;
-  const sy = size.y > 0.001 ? th / size.y : 1;
-  const sz = size.z > 0.001 ? td / size.z : 1;
+  let sx = size.x > 0.001 ? tw / size.x : 1;
+  let sy = size.y > 0.001 ? th / size.y : 1;
+  let sz = size.z > 0.001 ? td / size.z : 1;
+  if (uniformScale) {
+    const u = Math.min(sx, sy, sz);
+    sx = u;
+    sy = u;
+    sz = u;
+  }
   clone.scale.set(sx, sy, sz);
   clone.position.set(-center.x * sx, -center.y * sy, -center.z * sz);
 

@@ -4,8 +4,9 @@ const EnterpriseWarningModal = React.lazy(() => import('../enterprise/Enterprise
 import {
   FilePlus2, Tags, ScanEye, Download, Upload, FileJson, Table2,
   Undo2, Redo2, History, ShieldAlert, LayoutGrid, Box, Columns2,
-  FileCode2, BookOpen, Copy, RotateCw, FlipHorizontal2, Sparkles, Printer, Award, Save, FolderOpen, ChevronDown, Wand2, Bot, Crown, Lock, Check, X, ScanLine, Home
+  FileCode2, BookOpen, Copy, RotateCw, FlipHorizontal2, Sparkles, Printer, Award, Save, FolderOpen, ChevronDown, Wand2, Bot, Crown, Lock, Check, X, ScanLine, Home, ClipboardCheck
 } from 'lucide-react';
+import StructuralAuditModal from './StructuralAuditModal';
 import { syncProjectToPortalServer } from '../utils/portalCloudSync';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
 import { saveAutoSaveSnapshot } from '../utils/indexedDbStorage';
@@ -24,6 +25,11 @@ import {
 } from '../utils/export3dFormats';
 import BrandLogo3DPr4y from './BrandLogo3DPr4y';
 import { SUPPORTED_IMPORT_ACCEPT } from '../utils/universalProjectImporter';
+import {
+  exportCompressedProjectBundle,
+  importCompressedProjectBundle,
+  isCompressedProjectBundleFile,
+} from '../utils/projectBundle';
 
 export default function RibbonToolbar() {
   const ifcInputRef = useRef(null);
@@ -35,6 +41,7 @@ export default function RibbonToolbar() {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [showEnterpriseModal, setShowEnterpriseModal] = useState(false);
+  const [showAuditModal, setShowAuditModal] = useState(false);
   const [enterpriseCheck, setEnterpriseCheck] = useState({ status: 'idle', manifest: null, message: '' });
   const [enterpriseKeyInput, setEnterpriseKeyInput] = useState('');
 
@@ -92,8 +99,6 @@ export default function RibbonToolbar() {
   const families = useBimStore((s) => s.families);
   const viewMode = useBimStore((s) => s.viewMode);
   const setViewMode = useBimStore((s) => s.setViewMode);
-  const dollhouseMode = useBimStore((s) => s.dollhouseMode);
-  const toggleDollhouseMode = useBimStore((s) => s.toggleDollhouseMode);
   const openPropertyStudio = useBimStore((s) => s.openPropertyStudio);
   const levels = useBimStore((s) => s.levels);
   const activeLevel = useBimStore((s) => s.activeLevel);
@@ -144,23 +149,41 @@ export default function RibbonToolbar() {
   const currentLevelObj = levels.find((l) => l.id === activeLevel) || levels[0];
 
   const handleSaveProject = async () => {
-    saveFullProjectToFile();
     const st = useBimStore.getState();
-    const thumb2d = render2dPlanThumbDataUrl(st.elements);
-    const thumb3d = await capture3dThumbDataUrl().catch(() => '');
-    await saveAutoSaveSnapshot(st, { thumb3d, thumb2d }, 'manual_save').catch(() => {});
-    const cloud = await syncProjectToPortalServer(st, { thumb3d, thumb2d, reason: 'manual_save' });
-    if (cloud.ok) {
-      setStatusMessage('Tersimpan lengkap: Download .JSON + IndexedDB + Server Cloud!');
-    } else {
-      setStatusMessage('Tersimpan: Download .JSON + IndexedDB (login Portal untuk auto-sync server).');
+    setStatusMessage('Mengemas desain + seluruh model GLB ke file .3dpr4y...');
+    try {
+      const bundleInfo = await exportCompressedProjectBundle(st);
+      const thumb2d = render2dPlanThumbDataUrl(st.elements);
+      const thumb3d = await capture3dThumbDataUrl().catch(() => '');
+      await saveAutoSaveSnapshot(st, { thumb3d, thumb2d }, 'manual_save').catch(() => {});
+      const sizeKb = (bundleInfo.compressedBytes / 1024).toFixed(0);
+      setStatusMessage(
+        `Tersimpan portabel: ${bundleInfo.filename} (${sizeKb} KB, ${bundleInfo.glbCount} GLB tertanam • 0 beban server).`
+      );
+    } catch (err) {
+      saveFullProjectToFile();
+      setStatusMessage(`Fallback simpan .JSON (gagal kemas .3dpr4y: ${err?.message || 'Error'})`);
     }
   };
 
   const handleLoadProject = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    await importAnyProjectFileAction(file);
+    if (isCompressedProjectBundleFile(file)) {
+      setStatusMessage(`Membuka paket "${file.name}" & memulihkan model GLB...`);
+      try {
+        const res = await importCompressedProjectBundle(file);
+        const st = useBimStore.getState();
+        st.loadFullProjectState(res.payload, `${file.name} (Paket .3dpr4y)`);
+        setStatusMessage(
+          `Berhasil memuat "${file.name}" (+${res.glbCount} model GLB otomatis dipulihkan ke browser).`
+        );
+      } catch (err) {
+        setStatusMessage(`Gagal memuat paket "${file.name}": ${err?.message || 'File rusak'}`);
+      }
+    } else {
+      await importAnyProjectFileAction(file);
+    }
     e.target.value = '';
   };
 
@@ -212,7 +235,7 @@ export default function RibbonToolbar() {
   return (
     <header className="relative z-40 bg-slate-900 border-b border-slate-800/90 select-none">
       {/* Hidden file inputs */}
-      <input ref={jsonInputRef} type="file" accept={SUPPORTED_IMPORT_ACCEPT} onChange={handleLoadProject} className="hidden" />
+      <input ref={jsonInputRef} type="file" accept={`.3dpr4y,${SUPPORTED_IMPORT_ACCEPT}`} onChange={handleLoadProject} className="hidden" />
       <input ref={ifcInputRef} type="file" accept=".ifc" onChange={handleImportIFC} className="hidden" />
 
       {/* ==================== BARIS 1: BRAND, FILE, HISTORY & SYSTEM ==================== */}
@@ -249,7 +272,7 @@ export default function RibbonToolbar() {
             <button
               onClick={handleSaveProject}
               className="h-7 flex items-center gap-1 px-2.5 rounded-md bg-emerald-700 hover:bg-emerald-600 text-[11px] font-bold text-white shadow-sm whitespace-nowrap transition"
-              title="Simpan sekaligus ke Server Cloud (jika login Portal) + IndexedDB + Download .3dpr4y.json"
+              title="Simpan 1 file paket terkompresi (.3dpr4y) berisi desain lengkap + semua model GLB (0 beban server)"
             >
               <Save size={12} />
               <span>Save</span>
@@ -257,7 +280,7 @@ export default function RibbonToolbar() {
             <button
               onClick={() => jsonInputRef.current?.click()}
               className="h-7 flex items-center gap-1 px-2 rounded-md bg-slate-800 hover:bg-slate-700 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 whitespace-nowrap transition"
-              title="Load Project dari SEMUA format export 3D-PR4Y (.3dpr4y.json, .glb, .py, .dae, .rb, .ifc, .dxf, .html, .svg, .csv)"
+              title="Load Project dari paket .3dpr4y (termasuk GLB) maupun .3dpr4y.json, .glb, .py, .dae, .rb, .ifc, .dxf, .html, .svg, .csv"
             >
               <FolderOpen size={12} />
               <span>Load</span>
@@ -558,17 +581,6 @@ export default function RibbonToolbar() {
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={toggleDollhouseMode}
-              className={`h-full flex items-center gap-0.5 px-1.5 rounded text-[10.5px] font-semibold transition whitespace-nowrap ${
-                dollhouseMode ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-400 hover:text-amber-200'
-              }`}
-              title="Mode Dollhouse Cutaway (sembunyikan atap & plafon untuk lihat tata ruang & furnitur)"
-            >
-              <Home size={11} />
-              <span className="hidden xl:inline">Dollhouse</span>
-            </button>
           </div>
 
           {/* Level Selector + + Lantai */}
@@ -681,6 +693,50 @@ export default function RibbonToolbar() {
             </button>
 
             <button
+              type="button"
+              onClick={() => setShowAuditModal(true)}
+              className="h-7 flex items-center gap-1 px-1.5 rounded-md bg-emerald-700 hover:bg-emerald-600 text-[10.5px] font-bold text-white whitespace-nowrap transition"
+              title="Cek Layak & Inspeksi Standarisasi Bangunan + Auto-Repair Struktur (tambah tiang/pondasi otomatis)"
+            >
+              <ClipboardCheck size={11} />
+              <span>Cek Layak</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const st = useBimStore.getState();
+                const turningOn = !st.xrayConfig?.enabled;
+                st.updateXrayConfig?.({
+                  enabled: turningOn,
+                  showAnatomy: true,
+                  showCostLabels: true,
+                  labelMode: 'ringkas',
+                });
+                st.setVisualStyle?.(turningOn ? 'xray' : 'shaded');
+                (st.elements || []).forEach((el) => {
+                  if (el?.type === 'roof' || el?.type === 'sengRoof') {
+                    st.updateElement?.(el.id, { roofCoveringVisible: !turningOn });
+                  }
+                });
+                st.setStatusMessage?.(
+                  turningOn
+                    ? 'Mode Inspeksi Struktur aktif: Genteng disembunyikan, beton transparan, besi/plat/rangka menyala (Label: Ringkas).'
+                    : 'Mode Inspeksi Struktur dimatikan — kembali ke tampilan normal.'
+                );
+              }}
+              className={`h-7 flex items-center gap-1 px-1.5 rounded-md text-[10.5px] font-bold border whitespace-nowrap transition ${
+                xrayConfig?.enabled
+                  ? 'bg-cyan-600 border-cyan-300 text-white shadow'
+                  : 'bg-slate-800 border-cyan-500/40 text-cyan-200 hover:bg-slate-700'
+              }`}
+              title="1-Klik Inspeksi Struktur: sembunyikan genteng, beton kaca, besi/cakar ayam/wiremesh/rangka atap menyala, label Ringkas"
+            >
+              <ScanEye size={11} />
+              <span>Inspeksi</span>
+            </button>
+
+            <button
               onClick={() => setShowScheduleModal(true)}
               className="h-7 flex items-center gap-1 px-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-[10.5px] font-semibold text-white whitespace-nowrap transition"
             >
@@ -705,7 +761,7 @@ export default function RibbonToolbar() {
             title="Export Gambar Kerja DED Lengkap & Denah Halaman Kertas A3 (8 Lembar)"
           >
             <Printer size={11} />
-            <span>DED A3</span>
+            <span>DED A3 (Gambar Kerja)</span>
           </button>
 
           {/* Export 3D & CAD Dropdown Menu (GLB, Blender .py, SketchUp .dae / .rb, IFC4, DXF, HTML5) */}
@@ -917,6 +973,10 @@ export default function RibbonToolbar() {
           </div>,
           document.body
         )}
+      <StructuralAuditModal
+        isOpen={showAuditModal}
+        onClose={() => setShowAuditModal(false)}
+      />
     </header>
   );
 }

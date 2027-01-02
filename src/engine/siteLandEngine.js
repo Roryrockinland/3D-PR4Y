@@ -260,6 +260,26 @@ export function createDefaultSiteConfig(overrides = {}) {
   const northAngle = Number.isFinite(Number(overrides.northAngle))
     ? ((Math.round(Number(overrides.northAngle)) % 360) + 360) % 360
     : 0;
+  const gsbFrontM = clamp(
+    overrides.gsbFrontM !== undefined ? Number(overrides.gsbFrontM) : Math.min(3.0, round2(depthM * 0.2)),
+    0,
+    Math.max(0, depthM * 0.45)
+  );
+  const setbackSideM = clamp(
+    overrides.setbackSideM !== undefined ? Number(overrides.setbackSideM) : 0,
+    0,
+    Math.max(0, widthM * 0.3)
+  );
+  const setbackBackM = clamp(
+    overrides.setbackBackM !== undefined ? Number(overrides.setbackBackM) : Math.min(1.5, round2(depthM * 0.1)),
+    0,
+    Math.max(0, depthM * 0.35)
+  );
+  const maxKdbPct = clamp(
+    overrides.maxKdbPct !== undefined ? Number(overrides.maxKdbPct) : 60,
+    20,
+    100
+  );
   const points =
     Array.isArray(overrides.points) && overrides.points.length >= 3
       ? overrides.points.map((p) => ({ x: round2(Number(p.x) || 0), z: round2(Number(p.z) || 0) }))
@@ -274,8 +294,115 @@ export function createDefaultSiteConfig(overrides = {}) {
     roadSide,
     roadWidthM: round2(roadWidthM),
     northAngle,
+    gsbFrontM: round2(gsbFrontM),
+    setbackSideM: round2(setbackSideM),
+    setbackBackM: round2(setbackBackM),
+    maxKdbPct: round2(maxKdbPct),
     points,
     areaM2,
     showInViewport: overrides.showInViewport !== false,
   };
+}
+
+/**
+ * Computes the Hard Buildable Envelope after deducting GSB (road-facing setback),
+ * side setbacks, rear setback, and KDB (site coverage ratio) limits.
+ * Convention: +Z = Front/South, -Z = Rear/North, -X = West/Left, +X = East/Right.
+ */
+export function computeBuildableEnvelope(siteConfig = null, fallback = {}) {
+  const cfg =
+    siteConfig && (Number(siteConfig.widthM) > 0 || (Array.isArray(siteConfig.points) && siteConfig.points.length >= 3))
+      ? siteConfig
+      : createDefaultSiteConfig({
+          widthM: Number(fallback.widthM) || 12,
+          depthM: Number(fallback.depthM) || 15,
+          gsbFrontM: fallback.gsbFrontM ?? 0,
+          setbackSideM: fallback.setbackSideM ?? 0,
+          setbackBackM: fallback.setbackBackM ?? 0,
+          maxKdbPct: fallback.maxKdbPct ?? 100,
+        });
+
+  const pts =
+    Array.isArray(cfg.points) && cfg.points.length >= 3
+      ? cfg.points
+      : buildLandPolygonPoints(cfg);
+  const b = computeLandBounds(pts);
+  const landAreaM2 = Number(cfg.areaM2) > 0 ? Number(cfg.areaM2) : computePolygonAreaM2(pts);
+
+  const side = String(cfg.roadSide || 'south');
+  const gsb = Math.max(0, Number(cfg.gsbFrontM) || 0);
+  const sideSb = Math.max(0, Number(cfg.setbackSideM) || 0);
+  const backSb = Math.max(0, Number(cfg.setbackBackM) || 0);
+  const maxKdbPct = clamp(Number(cfg.maxKdbPct) || 60, 20, 100);
+
+  // Assign road-facing GSB to the side(s) bordering the road
+  const insetSouth = side.includes('south') ? gsb : side === 'north' ? backSb : sideSb;
+  const insetNorth = side === 'north' ? gsb : side.includes('south') ? backSb : sideSb;
+  const insetEast = side.includes('east') ? gsb : sideSb;
+  const insetWest = side.includes('west') ? gsb : sideSb;
+
+  let minX = b.minX + insetWest;
+  let maxX = b.maxX - insetEast;
+  let minZ = b.minZ + insetNorth;
+  let maxZ = b.maxZ - insetSouth;
+
+  // Guard against over-inset on narrow lots (keep at least 3.0m clear buildable core)
+  if (maxX - minX < 3.0) {
+    const midX = (b.minX + b.maxX) / 2;
+    const half = Math.min(b.widthM / 2, 1.5);
+    minX = midX - half;
+    maxX = midX + half;
+  }
+  if (maxZ - minZ < 3.0) {
+    const midZ = (b.minZ + b.maxZ) / 2;
+    const half = Math.min(b.depthM / 2, 1.5);
+    minZ = midZ - half;
+    maxZ = midZ + half;
+  }
+
+  const widthM = round2(Math.max(1, maxX - minX));
+  const depthM = round2(Math.max(1, maxZ - minZ));
+  const envelopeAreaM2 = round2(widthM * depthM);
+  const maxFootprintAreaM2 = round2(Math.min(envelopeAreaM2, (landAreaM2 * maxKdbPct) / 100));
+
+  return {
+    minX: round2(minX),
+    maxX: round2(maxX),
+    minZ: round2(minZ),
+    maxZ: round2(maxZ),
+    widthM,
+    depthM,
+    cx: round2((minX + maxX) / 2),
+    cz: round2((minZ + maxZ) / 2),
+    landAreaM2: round2(landAreaM2),
+    envelopeAreaM2,
+    maxFootprintAreaM2,
+    gsbFrontM: round2(gsb),
+    setbackSideM: round2(sideSb),
+    setbackBackM: round2(backSb),
+    maxKdbPct: round2(maxKdbPct),
+    roadSide: side,
+  };
+}
+
+export function clampPointToEnvelope(x, z, envelope, margin = 0) {
+  if (!envelope) return { x: round2(x), z: round2(z), clamped: false };
+  const loX = envelope.minX + margin;
+  const hiX = envelope.maxX - margin;
+  const loZ = envelope.minZ + margin;
+  const hiZ = envelope.maxZ - margin;
+  const nx = loX <= hiX ? clamp(Number(x) || 0, loX, hiX) : envelope.cx;
+  const nz = loZ <= hiZ ? clamp(Number(z) || 0, loZ, hiZ) : envelope.cz;
+  const clamped = Math.abs(nx - (Number(x) || 0)) > 0.01 || Math.abs(nz - (Number(z) || 0)) > 0.01;
+  return { x: round2(nx), z: round2(nz), clamped };
+}
+
+export function isRectInsideEnvelope(rect, envelope, tolerance = 0.08) {
+  if (!rect || !envelope) return true;
+  return (
+    rect.minX >= envelope.minX - tolerance &&
+    rect.maxX <= envelope.maxX + tolerance &&
+    rect.minZ >= envelope.minZ - tolerance &&
+    rect.maxZ <= envelope.maxZ + tolerance
+  );
 }

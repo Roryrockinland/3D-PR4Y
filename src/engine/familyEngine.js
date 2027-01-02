@@ -148,9 +148,9 @@ export const DEFAULT_FAMILIES = [
       { id: 'c2', name: 'Tiang Baja Kanan', shape: 'cylinder', relPos: [0.46, -0.03, 0.44], relSize: [0.045, 0.94, 0.045], color: '#334155', opacity: 1, metalness: 0.72, roughness: 0.3 },
       { id: 'c3f', name: 'Lis Rangka Depan', shape: 'box', relPos: [0, 0.46, 0.47], relSize: [1.0, 0.045, 0.06], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
       { id: 'c3b', name: 'Lis Rangka Belakang', shape: 'box', relPos: [0, 0.46, -0.47], relSize: [1.0, 0.045, 0.06], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
-      { id: 'c3l', name: 'Lis Rangka Kiri', shape: 'box', relPos: [-0.47, 0.46, 0], relSize: [0.06, 0.045, 0.88], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
-      { id: 'c3r', name: 'Lis Rangka Kanan', shape: 'box', relPos: [0.47, 0.46, 0], relSize: [0.06, 0.045, 0.88], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
-      { id: 'c4', name: 'Atap Kaca Tempered', shape: 'box', relPos: [0, 0.465, 0], relSize: [0.88, 0.016, 0.88], color: '#7dd3fc', opacity: 0.42, metalness: 0.15, roughness: 0.08 },
+      { id: 'c3l', name: 'Lis Rangka Kiri', shape: 'box', relPos: [-0.47, 0.46, 0], relSize: [0.06, 0.045, 0.896], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
+      { id: 'c3r', name: 'Lis Rangka Kanan', shape: 'box', relPos: [0.47, 0.46, 0], relSize: [0.06, 0.045, 0.896], color: '#1e293b', opacity: 1, metalness: 0.75, roughness: 0.28 },
+      { id: 'c4', name: 'Atap Kaca Tempered', shape: 'box', relPos: [0, 0.464, 0], relSize: [0.896, 0.018, 0.896], color: '#7dd3fc', opacity: 0.42, metalness: 0.14, roughness: 0.12 },
     ],
   },
   // --- 1. SANITAIR KAMAR MANDI & DAPUR (5) ---

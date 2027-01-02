@@ -1,7 +1,14 @@
 /**
- * Asisten Validasi Desain Arsitektur, SNI & PBG Otomatis (3D-PR4Y v36.0)
+ * Asisten Validasi Desain Arsitektur, SNI / Multi-Country Code & PBG Otomatis (3D-PR4Y v38.0)
  */
-export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
+import { getBuildingCodeProfile } from './buildingCodeProfiles.js';
+import { runContractorSafetyAudit } from './contractorSafetyAudit.js';
+
+export function runSniDesignAudit(elements = [], levels = [], clashes = [], options = {}) {
+  const codeId = options?.codeId || 'ID_SNI';
+  const siteConfig = options?.siteConfig || null;
+  const profile = getBuildingCodeProfile(codeId);
+
   const items = [];
   const walls = elements.filter((e) => e.type === 'wall');
   const doors = elements.filter((e) => e.type === 'door');
@@ -18,15 +25,19 @@ export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
     .filter((w) => w.wallStyle === 'curtain_glass' || w.wallStyle === 'window_wall')
     .reduce((s, w) => s + (w.dimensions?.[0] || 0) * (w.dimensions?.[1] || 0) * 0.7, 0);
   const ventRatioPct = totalFloorArea > 0 ? ((totalWindowArea + glassWallArea) / totalFloorArea) * 100 : 0;
+  const minVent = profile.minVentilationRatioPct;
 
-  // 1. Cek Ventilasi & Pencahayaan Alami (SNI 03-6572: min 10% luas lantai)
+  // 1. Cek Ventilasi & Pencahayaan Alami
   items.push({
     id: 'sni-vent',
-    category: 'Kenyamanan & SNI',
-    status: ventRatioPct >= 10 ? 'pass' : ventRatioPct >= 5 ? 'warn' : 'fail',
+    category: `Kenyamanan & ${profile.shortLabel}`,
+    status: ventRatioPct >= minVent ? 'pass' : ventRatioPct >= minVent * 0.5 ? 'warn' : 'fail',
     title: 'Rasio Bukaan Cahaya & Ventilasi (' + ventRatioPct.toFixed(1) + '%)',
     detail: 'Luas bukaan jendela/kaca ' + (totalWindowArea + glassWallArea).toFixed(1) + ' m2 terhadap total luas lantai ' + totalFloorArea.toFixed(1) + ' m2.',
-    recommendation: ventRatioPct >= 10 ? 'Memenuhi standar pencahayaan alami & sirkulasi udara SNI (>= 10%).' : 'Tambahkan jendela atau bovenlight agar rasio bukaan minimal 10% dari luas lantai.',
+    recommendation:
+      ventRatioPct >= minVent
+        ? `Memenuhi standar pencahayaan alami & sirkulasi udara ${profile.shortLabel} (>= ${minVent}%).`
+        : `Tambahkan jendela atau bovenlight agar rasio bukaan minimal ${minVent}% dari luas lantai.`,
     targetId: windows[0]?.id || walls[0]?.id || null,
   });
 
@@ -37,7 +48,10 @@ export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
     status: doors.length > 0 ? 'pass' : 'fail',
     title: 'Akses Pintu Bangunan (' + doors.length + ' unit)',
     detail: doors.length > 0 ? 'Tersedia ' + doors.length + ' pintu akses pada dinding.' : 'Belum ditemukan pintu akses masuk pada bangunan.',
-    recommendation: doors.length > 0 ? 'Pastikan lebar pintu utama minimal 90 cm untuk akses darurat.' : 'Pasang minimal 1 Pintu Utama pada dinding fasad.',
+    recommendation:
+      doors.length > 0
+        ? `Pastikan lebar pintu utama minimal ${Math.round(profile.minMainDoorWidthM * 100)} cm sesuai ${profile.shortLabel}.`
+        : 'Pasang minimal 1 Pintu Utama pada dinding fasad.',
     targetId: doors[0]?.id || walls[0]?.id || null,
   });
 
@@ -50,7 +64,10 @@ export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
     status: !needsStair || stairs.length > 0 ? 'pass' : 'fail',
     title: needsStair ? 'Tangga Multi-Lantai (' + stairs.length + ' unit)' : 'Bangunan 1 Lantai (Bebas Tangga)',
     detail: needsStair ? 'Terdeteksi dinding pada ' + occupiedLevels.size + ' level lantai.' : 'Semua ruang berada di lantai dasar.',
-    recommendation: !needsStair || stairs.length > 0 ? 'Sirkulasi vertikal sudah terhubung baik (perhatikan rumus SNI 2O+A = 57-66cm).' : 'Tambahkan Tangga Multi-Lantai untuk menghubungkan L1 ke L2.',
+    recommendation:
+      !needsStair || stairs.length > 0
+        ? `Sirkulasi vertikal terhubung (rumus ${profile.shortLabel}: 2O+A = ${profile.stair2OPlusAMinCm}-${profile.stair2OPlusAMaxCm} cm).`
+        : 'Tambahkan Tangga Multi-Lantai untuk menghubungkan L1 ke L2.',
     targetId: stairs[0]?.id || null,
   });
 
@@ -65,33 +82,52 @@ export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
     targetId: roofs[0]?.id || null,
   });
 
-  // 5. Cek Kelistrikan PUIL 2011
+  // 5. Cek Kelistrikan
   const totalWatts = elecs.reduce((s, e) => s + (Number(e.watts) || 18), 0);
   const hasMcb = elecs.some((e) => e.mepItemId === 'elec_mcb_box');
   items.push({
     id: 'sni-elec',
-    category: 'MEP Listrik (PUIL)',
+    category: `MEP Listrik (${profile.shortLabel})`,
     status: elecs.length === 0 ? 'warn' : hasMcb ? 'pass' : 'warn',
     title: 'Instalasi Listrik (' + elecs.length + ' titik • ' + totalWatts + ' W)',
     detail: hasMcb ? 'Panel Box MCB utama terpasang & terhubung kabel otomatis.' : 'Belum ada Box Panel MCB atau titik lampu listrik.',
-    recommendation: 'Pisahkan minimal 2 grup MCB (Penerangan NYM 3x1.5mm2 & Stop Kontak/AC NYM 3x2.5mm2).',
+    recommendation: `Pisahkan minimal 2 grup MCB & jaga jarak aman zona basah >= ${profile.minWetElectricalClearanceM} m.`,
     targetId: elecs[0]?.id || null,
   });
 
-  // 6. Cek Sanitasi & Utilitas PBG (Septic Tank + Toren Air)
-  const hasSeptic = families.some((f) => f.familyId === 'fam-util-septictank');
-  const hasToren = families.some((f) => f.familyId === 'fam-util-toren');
-  items.push({
-    id: 'sni-pbg',
-    category: 'Utilitas & PBG',
-    status: hasSeptic && hasToren ? 'pass' : hasSeptic || hasToren ? 'warn' : 'warn',
-    title: 'Utilitas Sanitasi PBG (Septic: ' + (hasSeptic ? 'ADA' : 'BELUM') + ' | Toren: ' + (hasToren ? 'ADA' : 'BELUM') + ')',
-    detail: 'Standar PBG/IMB mewajibkan pengolahan limbah (Septic Tank Biofilter) & cadangan air bersih (min. 1000L).',
-    recommendation: hasSeptic && hasToren ? 'Kelengkapan utilitas sanitasi PBG sudah terpenuhi.' : 'Tambahkan Septic Tank Biofilter & Menara Toren Air dari tab Property -> Exterior.',
-    targetId: families.find((f) => f.familyId === 'fam-util-septictank' || f.familyId === 'fam-util-toren')?.id || null,
-  });
+  // 6. Cek Sanitasi & Utilitas PBG (khusus kode yang mewajibkan Septic + Toren)
+  if (profile.requiresSepticAndToren) {
+    const hasSeptic = families.some((f) => f.familyId === 'fam-util-septictank');
+    const hasToren = families.some((f) => f.familyId === 'fam-util-toren');
+    items.push({
+      id: 'sni-pbg',
+      category: 'Utilitas & PBG',
+      status: hasSeptic && hasToren ? 'pass' : hasSeptic || hasToren ? 'warn' : 'warn',
+      title: 'Utilitas Sanitasi PBG (Septic: ' + (hasSeptic ? 'ADA' : 'BELUM') + ' | Toren: ' + (hasToren ? 'ADA' : 'BELUM') + ')',
+      detail: 'Standar PBG/IMB mewajibkan pengolahan limbah (Septic Tank Biofilter) & cadangan air bersih (min. 1000L).',
+      recommendation: hasSeptic && hasToren ? 'Kelengkapan utilitas sanitasi PBG sudah terpenuhi.' : 'Tambahkan Septic Tank Biofilter & Menara Toren Air dari tab Property -> Exterior.',
+      targetId: families.find((f) => f.familyId === 'fam-util-septictank' || f.familyId === 'fam-util-toren')?.id || null,
+    });
+  }
 
-  // 7. Clash Detection 3D
+  // 7. Integrasi Contractor Safety Gate (Load Path, Pondasi, Bentang, GSB)
+  const safety = runContractorSafetyAudit(elements, levels, { siteConfig, codeId, clashes });
+  for (const card of safety.cards) {
+    if (card.id === 'safety-mep-clash') continue; // covered below
+    items.push({
+      id: card.id,
+      category: card.category,
+      status: card.severity,
+      title: card.title,
+      detail: card.detail,
+      recommendation: card.recommendation,
+      targetId: card.targetId,
+      recommendedOverlay: card.recommendedOverlay,
+      autoFixable: card.autoFixable,
+    });
+  }
+
+  // 8. Clash Detection 3D
   items.push({
     id: 'sni-clash',
     category: 'Koordinasi BIM',
@@ -104,7 +140,12 @@ export function runSniDesignAudit(elements = [], levels = [], clashes = []) {
 
   const pts = items.reduce((s, it) => s + (it.status === 'pass' ? 100 : it.status === 'warn' ? 65 : 20), 0);
   const score = Math.round(pts / Math.max(1, items.length));
-  const grade = score >= 90 ? 'A (Siap PBG & Konstruksi)' : score >= 75 ? 'B (Layak, Perlu Penyempurnaan)' : 'C (Perlu Perbaikan Teknis)';
+  const grade =
+    score >= 90
+      ? `A (Siap Konstruksi • ${profile.shortLabel})`
+      : score >= 75
+      ? `B (Layak, Perlu Penyempurnaan • ${profile.shortLabel})`
+      : `C (Perlu Perbaikan Teknis • ${profile.shortLabel})`;
 
-  return { score, grade, items };
+  return { score, grade, codeId: profile.id, codeLabel: profile.label, items, safety };
 }

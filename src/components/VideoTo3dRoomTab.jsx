@@ -11,6 +11,7 @@ import {
   Crown,
 } from 'lucide-react';
 import { useBimStore } from '../store/useBimStore';
+import { saveMediaHistoryItem } from '../utils/aiMediaHistoryDb';
 import { buildFullProjectPayload } from '../utils/projectPersistence';
 import { buildDeterministicFloorplanFromBlueprint } from '../engine/aiConstraintEngine';
 import { autoFurnishRooms } from '../utils/housePlanAutoDesigner';
@@ -228,6 +229,18 @@ export default function VideoTo3dRoomTab({ onCloseModal }) {
       setRenderQualityMode('standard');
     }
     setViewMode('3d');
+    void saveMediaHistoryItem({
+      kind: 'video3d',
+      title: result.projectName || 'Video → 3D Room',
+      prompt: presetId ? `Redesign (${presetId})` : `Ruang ${roomW}×${roomD}m dari Video`,
+      sourceLabel: 'Video → 3D',
+      elementCount: finalEls?.length || 0,
+      levelCount: result.levels?.length || 1,
+      payload: {
+        levels: result.levels,
+        elements: finalEls,
+      },
+    });
     setStatusMessage?.(
       presetId
         ? `Redesign ruangan (${presetId}) diterapkan ke 3D!`

@@ -1,32 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { useFrame } from '@react-three/fiber';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { loadGlbAssetBuffer } from '../utils/glbAssetDb';
+import {
+  createEnhancedGltfLoader,
+  enhanceEmbeddedPbrMaterial,
+  ensureGlbGeometryIntegrity,
+  registerGlbAnimClips,
+} from '../utils/glbMeshIntegrity';
+import {
+  analyzeGlbWallClearProfile,
+  buildTopGapInfillBox,
+} from '../utils/glbWallFit';
 
 const parsedGlbCache = new Map();
 const pendingGlbPromises = new Map();
 
-function createLoader() {
-  const loader = new GLTFLoader();
-  try {
-    const draco = new DRACOLoader();
-    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
-    loader.setDRACOLoader(draco);
-  } catch {
-    // Tetap dukung GLB standar tanpa Draco
-  }
-  return loader;
-}
-
-async function resolveGlbScene(cacheKey, { customGlbId, customGlbUrl, modelFormat = 'glb' }) {
+async function resolveGlbBundle(cacheKey, { customGlbId, customGlbUrl, modelFormat = 'glb' }) {
   if (parsedGlbCache.has(cacheKey)) return parsedGlbCache.get(cacheKey);
   if (pendingGlbPromises.has(cacheKey)) return pendingGlbPromises.get(cacheKey);
 
   const isObj = modelFormat === 'obj' || /\.obj($|\?)/i.test(String(customGlbUrl || ''));
   const job = (async () => {
-    const loader = createLoader();
+    const loader = createEnhancedGltfLoader();
 
     if (customGlbId) {
       const buffer = await loadGlbAssetBuffer(customGlbId).catch(() => null);
@@ -35,8 +32,10 @@ async function resolveGlbScene(cacheKey, { customGlbId, customGlbUrl, modelForma
           const text = new TextDecoder().decode(buffer);
           const objRoot = new OBJLoader().parse(text);
           if (objRoot) {
-            parsedGlbCache.set(cacheKey, objRoot);
-            return objRoot;
+            ensureGlbGeometryIntegrity(objRoot);
+            const bundle = { scene: objRoot, animations: [] };
+            parsedGlbCache.set(cacheKey, bundle);
+            return bundle;
           }
         } else {
           const gltf = await new Promise((resolve, reject) => {
@@ -44,8 +43,10 @@ async function resolveGlbScene(cacheKey, { customGlbId, customGlbUrl, modelForma
           });
           const root = gltf.scene || gltf.scenes?.[0];
           if (root) {
-            parsedGlbCache.set(cacheKey, root);
-            return root;
+            ensureGlbGeometryIntegrity(root);
+            const bundle = { scene: root, animations: gltf.animations || [] };
+            parsedGlbCache.set(cacheKey, bundle);
+            return bundle;
           }
         }
       }
@@ -57,16 +58,20 @@ async function resolveGlbScene(cacheKey, { customGlbId, customGlbUrl, modelForma
         const text = await res.text();
         const objRoot = new OBJLoader().parse(text);
         if (!objRoot) throw new Error('Scene OBJ kosong.');
-        parsedGlbCache.set(cacheKey, objRoot);
-        return objRoot;
+        ensureGlbGeometryIntegrity(objRoot);
+        const bundle = { scene: objRoot, animations: [] };
+        parsedGlbCache.set(cacheKey, bundle);
+        return bundle;
       }
       const gltf = await new Promise((resolve, reject) => {
         loader.load(customGlbUrl, resolve, undefined, reject);
       });
       const root = gltf.scene || gltf.scenes?.[0];
       if (!root) throw new Error('Scene GLB kosong.');
-      parsedGlbCache.set(cacheKey, root);
-      return root;
+      ensureGlbGeometryIntegrity(root);
+      const bundle = { scene: root, animations: gltf.animations || [] };
+      parsedGlbCache.set(cacheKey, bundle);
+      return bundle;
     }
 
     throw new Error('Aset GLB/OBJ tidak ditemukan di cache maupun URL.');
@@ -87,9 +92,16 @@ export default function GlbElementMesh({
   isWireframe = false,
   clippingPlanes = [],
   fallback = null,
+  wallThickness = null,
+  wallColor = '#e2e8f0',
+  wallRoughness = 0.72,
+  wallMetalness = 0.04,
 }) {
-  const [templateScene, setTemplateScene] = useState(null);
+  const [bundle, setBundle] = useState(null);
   const [failed, setFailed] = useState(false);
+  const mixerRef = useRef(null);
+  const actionsRef = useRef([]);
+  const clipsRef = useRef([]);
 
   const [w, h, d] = element.dimensions || [1.0, 2.1, 0.24];
   const customGlbId = element.customGlbId || '';
@@ -101,35 +113,57 @@ export default function GlbElementMesh({
   const isOpening = element.type === 'door' || element.type === 'window';
   const cacheKey = (customGlbId ? 'id:' + customGlbId : 'url:' + customGlbUrl) + ':' + modelFormat;
 
+  const glbAnimPlaying = Boolean(element.glbAnimPlaying);
+  const glbAnimIndex = element.glbAnimIndex ?? 0;
+  const glbAnimResetToken = element.glbAnimResetToken ?? 0;
+  const glbAnimSpeed = Number(element.glbAnimSpeed) || 1;
+  const openRatio = typeof element.openRatio === 'number' ? element.openRatio : null;
+  const swingDirection = element.swingDirection || 'outward';
+
+  const playingRef = useRef(false);
+  playingRef.current = glbAnimPlaying;
+  const speedRef = useRef(1);
+  speedRef.current = glbAnimSpeed;
+
+  useFrame((_, delta) => {
+    if (mixerRef.current && playingRef.current) {
+      mixerRef.current.update(Math.min(delta, 0.05) * speedRef.current);
+    }
+  });
+
   useEffect(() => {
     let mounted = true;
     setFailed(false);
     if (!customGlbId && !customGlbUrl) {
-      setTemplateScene(null);
+      setBundle(null);
       return undefined;
     }
-    resolveGlbScene(cacheKey, { customGlbId, customGlbUrl, modelFormat })
-      .then((sceneObj) => {
-        if (mounted) setTemplateScene(sceneObj);
+    resolveGlbBundle(cacheKey, { customGlbId, customGlbUrl, modelFormat })
+      .then((resBundle) => {
+        if (mounted) setBundle(resBundle);
       })
       .catch(() => {
         if (mounted) {
           setFailed(true);
-          setTemplateScene(null);
+          setBundle(null);
         }
       });
     return () => {
       mounted = false;
     };
-  }, [cacheKey, customGlbId, customGlbUrl]);
+  }, [cacheKey, customGlbId, customGlbUrl, modelFormat]);
+
+  const isDoor = element.type === 'door';
+  const inwardDeg = (isDoor || isOpening) && swingDirection === 'inward' ? 180 : 0;
 
   const fittedGroup = useMemo(() => {
-    if (!templateScene) return null;
+    if (!bundle?.scene) return null;
     const wrapper = new THREE.Group();
     const rotPivot = new THREE.Group();
-    const cloned = templateScene.clone(true);
+    const cloned = bundle.scene.clone(true);
 
-    rotPivot.rotation.y = (glbRotYDeg * Math.PI) / 180;
+    // Putar 180° tepat di poros tengah kusen saat opsi "Buka ke Dalam" aktif
+    rotPivot.rotation.y = ((glbRotYDeg + inwardDeg) * Math.PI) / 180;
     rotPivot.add(cloned);
     rotPivot.updateMatrixWorld(true);
 
@@ -141,18 +175,53 @@ export default function GlbElementMesh({
     const safeY = Math.max(0.001, size.y);
     const safeZ = Math.max(0.001, size.z);
 
-    const sx = w / safeX;
-    const sy = h / safeY;
+    let sx;
+    let sy;
     let sz;
+    let alignCenterZ = center.z;
+
     if (isOpening) {
-      const naturalZ = safeZ * Math.min(sx, sy);
-      const targetZ = Math.min(Math.max(d, 0.24), Math.max(0.06, naturalZ));
-      sz = (targetZ / safeZ) * glbScaleZ;
+      // Detect true kusen/frame Z-bounds ignoring small protruding handles/knobs
+      let coreMinZ = Infinity;
+      let coreMaxZ = -Infinity;
+      const tmpBox = new THREE.Box3();
+      const tmpSize = new THREE.Vector3();
+      let matchedCore = false;
+
+      rotPivot.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry) return;
+        tmpBox.setFromObject(obj);
+        if (tmpBox.isEmpty()) return;
+        tmpBox.getSize(tmpSize);
+        const spansMainHeight = tmpSize.y >= safeY * 0.45;
+        const spansMainWidth = tmpSize.x >= safeX * 0.45;
+        if (spansMainHeight || spansMainWidth) {
+          matchedCore = true;
+          if (tmpBox.min.z < coreMinZ) coreMinZ = tmpBox.min.z;
+          if (tmpBox.max.z > coreMaxZ) coreMaxZ = tmpBox.max.z;
+        }
+      });
+
+      const coreDepth = matchedCore && coreMaxZ > coreMinZ ? coreMaxZ - coreMinZ : safeZ;
+      if (matchedCore && coreMaxZ > coreMinZ) {
+        alignCenterZ = (coreMinZ + coreMaxZ) / 2;
+      }
+
+      sx = w / safeX;
+      sy = h / safeY;
+      // Lock door frame depth directly to host wall thickness so it never sits forward/backward
+      const hostWallThick = Math.max(0.06, Number(wallThickness) || Number(d) || 0.15);
+      const rawScaleZ = hostWallThick / Math.max(0.001, coreDepth);
+      const clampedScaleZ = Math.max(0.25, Math.min(4.0, rawScaleZ));
+      sz = clampedScaleZ * glbScaleZ;
     } else {
-      sz = (d / safeZ) * glbScaleZ;
+      const uniform = Math.min(w / safeX, h / safeY, d / safeZ);
+      sx = uniform;
+      sy = uniform;
+      sz = uniform * glbScaleZ;
     }
 
-    rotPivot.position.set(-center.x * sx, -center.y * sy, -center.z * sz + glbOffsetZ);
+    rotPivot.position.set(-center.x * sx, -center.y * sy, -alignCenterZ * sz + glbOffsetZ);
     rotPivot.scale.set(sx, sy, sz);
 
     cloned.traverse((obj) => {
@@ -164,6 +233,7 @@ export default function GlbElementMesh({
         const mat = m && typeof m.clone === 'function'
           ? m.clone()
           : new THREE.MeshStandardMaterial({ color: '#8b5a2b', roughness: 0.55 });
+        enhanceEmbeddedPbrMaterial(mat, { maxAnisotropy: 8, envMapIntensity: 1.25 });
         mat.wireframe = Boolean(isWireframe);
         mat.clippingPlanes = clippingPlanes || [];
         if (isXray) {
@@ -173,7 +243,7 @@ export default function GlbElementMesh({
         }
         if (isSelected && mat.emissive) {
           mat.emissive.set('#0284c7');
-          mat.emissiveIntensity = 0.25;
+          mat.emissiveIntensity = 0.22;
         }
         return mat;
       });
@@ -181,23 +251,95 @@ export default function GlbElementMesh({
     });
 
     wrapper.add(rotPivot);
-    return wrapper;
-  }, [templateScene, w, h, d, isOpening, glbRotYDeg, glbScaleZ, glbOffsetZ, isSelected, isXray, isWireframe, clippingPlanes]);
+    return { wrapper, cloned };
+  }, [bundle, w, h, d, isOpening, glbRotYDeg, inwardDeg, glbScaleZ, glbOffsetZ, isSelected, isXray, isWireframe, clippingPlanes]);
 
   useEffect(() => {
+    if (mixerRef.current) {
+      mixerRef.current.stopAllAction();
+      mixerRef.current = null;
+      actionsRef.current = [];
+      clipsRef.current = [];
+    }
+    const clips = bundle?.animations || [];
+    if (element?.id) {
+      registerGlbAnimClips(
+        element.id,
+        clips.map((c, idx) => c.name || `Animasi ${idx + 1}`)
+      );
+    }
+    if (fittedGroup?.cloned && clips.length > 0) {
+      const mixer = new THREE.AnimationMixer(fittedGroup.cloned);
+      const actions = clips.map((clip) => {
+        const act = mixer.clipAction(clip);
+        act.play();
+        return act;
+      });
+      mixerRef.current = mixer;
+      actionsRef.current = actions;
+      clipsRef.current = clips;
+      mixer.setTime(0);
+    }
     return () => {
-      if (!fittedGroup) return;
-      fittedGroup.traverse((obj) => {
+      if (mixerRef.current) {
+        mixerRef.current.stopAllAction();
+        mixerRef.current = null;
+        actionsRef.current = [];
+        clipsRef.current = [];
+      }
+      if (!fittedGroup?.wrapper) return;
+      fittedGroup.wrapper.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((m) => m && typeof m.dispose === 'function' && m.dispose());
       });
     };
-  }, [fittedGroup]);
+  }, [fittedGroup, bundle, element?.id]);
+
+  // Sync Play/Pause, selected clip, and openRatio scrub (arah bukaan sudah dibalik 180° di poros tengah!)
+  useEffect(() => {
+    const mixer = mixerRef.current;
+    const actions = actionsRef.current;
+    const clips = clipsRef.current;
+    if (!mixer || !actions.length) return;
+
+    actions.forEach((act, idx) => {
+      const selected = glbAnimIndex === -1 || idx === glbAnimIndex;
+      act.enabled = selected;
+      act.setEffectiveWeight(selected ? 1 : 0);
+      act.timeScale = 1;
+      if (!act.isRunning()) act.play();
+    });
+
+    if (openRatio !== null && !glbAnimPlaying) {
+      const clamped = Math.max(0, Math.min(1, openRatio));
+      actions.forEach((act, idx) => {
+        const clip = clips[idx];
+        if (!clip || !act.enabled) return;
+        act.time = clip.duration * clamped;
+      });
+      mixer.update(0);
+    }
+  }, [glbAnimIndex, glbAnimPlaying, openRatio, fittedGroup]);
+
+  useEffect(() => {
+    const mixer = mixerRef.current;
+    if (!mixer || !glbAnimResetToken) return;
+    actionsRef.current.forEach((act) => {
+      act.time = 0;
+    });
+    mixer.update(0);
+  }, [glbAnimResetToken]);
+
+  const infillBox = useMemo(() => {
+    if (!isOpening || !fittedGroup?.wrapper) return null;
+    const profile = analyzeGlbWallClearProfile(fittedGroup.wrapper);
+    return buildTopGapInfillBox([w, h, d], profile, wallThickness || d);
+  }, [isOpening, fittedGroup, w, h, d, wallThickness]);
 
   if (failed && fallback) return fallback;
 
-  if (!fittedGroup) {
+  if (!fittedGroup?.wrapper) {
     return (
       fallback || (
         <mesh castShadow receiveShadow>
@@ -208,5 +350,26 @@ export default function GlbElementMesh({
     );
   }
 
-  return <primitive object={fittedGroup} />;
+  return (
+    <group>
+      <primitive object={fittedGroup.wrapper} />
+      {infillBox && (
+        <mesh position={infillBox.position} castShadow={!isXray} receiveShadow={!isXray}>
+          <boxGeometry args={infillBox.size} />
+          <meshStandardMaterial
+            color={wallColor}
+            roughness={wallRoughness}
+            metalness={wallMetalness}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
+            wireframe={Boolean(isWireframe)}
+            transparent={isXray}
+            opacity={isXray ? 0.35 : 1}
+            clippingPlanes={clippingPlanes}
+          />
+        </mesh>
+      )}
+    </group>
+  );
 }

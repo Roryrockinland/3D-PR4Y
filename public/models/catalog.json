@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-31T16:19:58.486Z",
+  "categories": {
+    "door": [
+      {
+        "fileName": "pintu-panel-minimalis.glb",
+        "name": "pintu panel minimalis",
+        "relPath": "public/models/doors/pintu-panel-minimalis.glb",
+        "sizeBytes": 6956,
+        "preview2d": "public/models/doors/pintu-panel-minimalis.2d.png",
+        "preview3d": "public/models/doors/pintu-panel-minimalis.3d.png"
+      }
+    ],
+    "window": [],
+    "furniture": [],
+    "sanitair": []
+  }
+}

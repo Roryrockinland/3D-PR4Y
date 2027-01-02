@@ -17,6 +17,8 @@ import {
   Calculator,
   ShieldCheck,
   Layers,
+  Globe,
+  Upload,
 } from 'lucide-react';
 import { useBimStore } from '../store/useBimStore';
 import { useV36SuiteStore } from '../store/useV36SuiteStore';
@@ -24,6 +26,7 @@ import { GRAPHICS_QUALITY_PRESETS } from './GraphicsQualitySelector';
 import { INTERIOR_STYLE_PRESETS, applyStylePresetToElements } from '../engine/interiorStylePresets';
 import { exportClientProposalPrint } from '../utils/clientProposalExporter';
 import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projectThumbnails';
+import Tahap6StudioSuiteModal from './Tahap6StudioSuiteModal';
 
 /**
  * Menu Terpadu Header Atas (3D-PR4Y)
@@ -32,9 +35,11 @@ import { capture3dThumbDataUrl, render2dPlanThumbDataUrl } from '../utils/projec
  */
 export default function UnifiedStudioMenu() {
   const [open, setOpen] = useState(false);
+  const [tahap6Modal, setTahap6Modal] = useState({ open: false, tab: 'renovation' });
   const [coords, setCoords] = useState({ top: 56, left: 16, maxHeight: 520 });
   const btnRef = useRef(null);
   const menuRef = useRef(null);
+  const excelInputRef = useRef(null);
 
   const setCommercialModal = useBimStore((s) => s.setCommercialModal);
   const setWalkthroughActive = useBimStore((s) => s.setWalkthroughActive);
@@ -117,6 +122,25 @@ export default function UnifiedStudioMenu() {
       .catch((e) => st.setStatusMessage('Gagal ekspor Excel: ' + (e?.message || 'Error')));
   };
 
+  const handleImportExcelFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const st = useBimStore.getState();
+    st.setStatusMessage('Membaca & menyinkronkan Excel RAB (.xlsx)...');
+    try {
+      const buf = await file.arrayBuffer();
+      const { importRabFromExcelXlsx } = await import('../utils/excelRabExporter');
+      const result = importRabFromExcelXlsx(buf, st.materials || {});
+      useBimStore.setState({ materials: result.updatedMaterials });
+      st.setStatusMessage(
+        `Sinkron Excel RAB selesai: ${result.materialChangesCount} harga material diperbarui dari "${file.name}".`
+      );
+    } catch (err) {
+      st.setStatusMessage('Gagal impor Excel RAB: ' + (err?.message || 'Format file tidak dikenali'));
+    }
+  };
+
   const handleExportPdf = () => {
     const st = useBimStore.getState();
     import('../utils/pdfReportExporter')
@@ -154,6 +178,13 @@ export default function UnifiedStudioMenu() {
 
   return (
     <>
+      <input
+        ref={excelInputRef}
+        type="file"
+        accept=".xlsx,.xls"
+        onChange={handleImportExcelFile}
+        style={{ display: 'none' }}
+      />
       <button
         ref={btnRef}
         type="button"
@@ -265,6 +296,19 @@ export default function UnifiedStudioMenu() {
                   </button>
                 ))}
               </div>
+
+              {/* Pintasan ke Galeri Template & Gaya Bangunan Multi-Negara (dikelola di Galeri + Admin Panel) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setCommercialModal?.('templateGallery', true);
+                }}
+                className="w-full py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-200 text-[10.5px] font-bold flex items-center justify-center gap-1.5 transition"
+              >
+                <Globe size={12} /> Gaya Multi-Negara &amp; Galeri Template
+              </button>
+
               <button
                 type="button"
                 onClick={async () => {
@@ -337,6 +381,19 @@ export default function UnifiedStudioMenu() {
                   <div className="text-[10px] text-slate-400">Rekap RAB rumus aktif, rincian BoQ &amp; analisa satuan</div>
                 </div>
               </button>
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  excelInputRef.current?.click();
+                }}
+                className={itemClass}
+              >
+                <Upload size={14} className="text-cyan-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-cyan-300">Impor &amp; Sinkron Excel RAB (.XLSX)</div>
+                  <div className="text-[10px] text-slate-400">Two-Way Sync: perbarui harga material langsung dari Excel</div>
+                </div>
+              </button>
               <button onClick={() => closeAndRun(handleExportPdf)} className={itemClass}>
                 <FileText size={14} className="text-amber-300 shrink-0 mt-0.5" />
                 <div>
@@ -360,18 +417,11 @@ export default function UnifiedStudioMenu() {
               </div>
             </div>
 
-            {/* 4. GAMBAR KERJA, RAB AHSP & VALIDASI */}
+            {/* 4. RAB AHSP & VALIDASI BIM */}
             <div className="space-y-0.5 border-t border-slate-800 pt-1.5">
               <div className="px-2.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Gambar Kerja, RAB &amp; Pemeriksaan BIM
+                RAB &amp; Pemeriksaan BIM
               </div>
-              <button onClick={() => closeAndRun(() => setCommercialModal('drawingSheet', true))} className={itemClass}>
-                <FileCode2 size={14} className="text-sky-400 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-bold text-sky-200">Gambar Kerja Tampak &amp; Potongan 2D (A3/A4)</div>
-                  <div className="text-[10px] text-slate-400">Tampak 4 arah, Potongan A-A/B-B, PDF &amp; DXF</div>
-                </div>
-              </button>
               <button onClick={() => closeAndRun(() => setCommercialModal('clashPanel', true))} className={itemClass}>
                 <AlertTriangle size={14} className="text-rose-400 shrink-0 mt-0.5" />
                 <div>
@@ -391,6 +441,34 @@ export default function UnifiedStudioMenu() {
                 <div>
                   <div className="font-bold text-sky-200">Asisten Validasi Desain SNI &amp; PBG</div>
                   <div className="text-[10px] text-slate-400">Cek ventilasi 10%, akses pintu, PUIL &amp; sanitasi</div>
+                </div>
+              </button>
+              <button onClick={() => closeAndRun(() => setTahap6Modal({ open: true, tab: 'renovation' }))} className={itemClass}>
+                <ShieldCheck size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-amber-200">Renovation Guard &amp; Biaya Bongkar</div>
+                  <div className="text-[10px] text-slate-400">Kunci struktur eksisting + Demolition Cost Guard</div>
+                </div>
+              </button>
+              <button onClick={() => closeAndRun(() => setTahap6Modal({ open: true, tab: 'diff' }))} className={itemClass}>
+                <Layers size={14} className="text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-emerald-200">Visual Revision Diff &amp; RAB Delta</div>
+                  <div className="text-[10px] text-slate-400">Bandingkan Before vs After (Hijau/Kuning/Merah + Rp)</div>
+                </div>
+              </button>
+              <button onClick={() => closeAndRun(() => setTahap6Modal({ open: true, tab: 'comfort' }))} className={itemClass}>
+                <Sun size={14} className="text-cyan-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-cyan-200">Ventilation &amp; Traffic Heatmap (Skor 0–100)</div>
+                  <div className="text-[10px] text-slate-400">Analisis angin silang, daylight WWR &amp; sirkulasi ruang</div>
+                </div>
+              </button>
+              <button onClick={() => closeAndRun(() => setTahap6Modal({ open: true, tab: 'suppliers' }))} className={itemClass}>
+                <Globe size={14} className="text-purple-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-purple-200">Direktori Supplier &amp; Industrial Contact</div>
+                  <div className="text-[10px] text-slate-400">Cari produsen pintu, kaca, baja &amp; kontraktor per negara</div>
                 </div>
               </button>
             </div>
@@ -435,6 +513,11 @@ export default function UnifiedStudioMenu() {
           </div>,
           document.body
         )}
+      <Tahap6StudioSuiteModal
+        open={tahap6Modal.open}
+        initialTab={tahap6Modal.tab}
+        onClose={() => setTahap6Modal((prev) => ({ ...prev, open: false }))}
+      />
     </>
   );
 }

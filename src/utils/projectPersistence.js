@@ -21,11 +21,142 @@ function safeClone(val) {
   return JSON.parse(JSON.stringify(val));
 }
 
+export const CURRENT_SCHEMA_VERSION = 38;
+
+const LEGACY_TYPE_ALIASES = {
+  walls: 'wall',
+  doors: 'door',
+  windows: 'window',
+  floors: 'floor',
+  slab: 'floor',
+  roofs: 'roof',
+  columns: 'column',
+  pillar: 'column',
+  beams: 'beam',
+  stairs: 'stair',
+  rooms: 'room',
+  pipes: 'pipe',
+  pvc: 'pvcPipe',
+  electric: 'electricity',
+  electrical: 'electricity',
+  furniture: 'family',
+};
+
+const KNOWN_DATA_KEYS = new Set([
+  'companyName', 'levels', 'activeLevel', 'elements', 'materials', 'families',
+  'customGlbAssets', 'budgetConfig', 'viewMode', 'visualStyle', 'xrayConfig',
+  'sectionCut', 'hiddenSegments', 'hiddenElementIds', 'ignoredClashKeys',
+  'activeDoorStyle', 'activeWindowStyle', 'activeStairStyle', 'enablePbrTextures',
+  'orthoLock', 'autoFloorEnabled', 'showRoomLabels', 'lightsEnabled', 'sunPath',
+  'realisticRenderEnabled', 'renderQualityMode', 'enterpriseConfig', 'cinemaConfig',
+  'measurements', 'environmentConfig', 'projectDna', 'aiBuildingCodeId',
+  'unknownExtensions',
+]);
+
+function parseSchemaNumber(rawObject) {
+  if (typeof rawObject?.schemaVersion === 'number' && Number.isFinite(rawObject.schemaVersion)) {
+    return rawObject.schemaVersion;
+  }
+  const parsed = Number.parseFloat(String(rawObject?.version || '1'));
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1;
+}
+
+function normalizeVector3(value, fallback) {
+  if (Array.isArray(value) && value.length >= 3) {
+    const nums = [Number(value[0]), Number(value[1]), Number(value[2])];
+    return nums.map((n, i) => (Number.isFinite(n) ? n : fallback[i]));
+  }
+  if (value && typeof value === 'object') {
+    const nums = [Number(value.x), Number(value.y), Number(value.z)];
+    return nums.map((n, i) => (Number.isFinite(n) ? n : fallback[i]));
+  }
+  return [...fallback];
+}
+
+/**
+ * Forever Backward & Forward Compatible Schema Migrator (v1 -> v38 -> vNext)
+ * Menjamin file .3dpr4y.json dari versi lama maupun versi masa depan selalu bisa dibuka aman
+ * tanpa crash dan tanpa menghilangkan field baru (unknownExtensions preserved round-trip).
+ */
+export function migrateProjectPayload(rawObject) {
+  if (!rawObject || typeof rawObject !== 'object') {
+    throw new Error('Format file proyek tidak valid.');
+  }
+  const sourceVersion = parseSchemaNumber(rawObject);
+  const isFutureVersion = sourceVersion > CURRENT_SCHEMA_VERSION;
+  const migratedSteps = [];
+
+  const srcRaw = rawObject.data && typeof rawObject.data === 'object' ? rawObject.data : rawObject;
+  if (!rawObject.data) {
+    migratedSteps.push('v1-v15: Bungkus root legacy ke struktur data v38');
+  }
+
+  const rawElements = Array.isArray(srcRaw.elements)
+    ? srcRaw.elements
+    : Array.isArray(srcRaw.items)
+      ? srcRaw.items
+      : null;
+  if (!Array.isArray(rawElements)) {
+    throw new Error('File proyek tidak memiliki data elemen BIM.');
+  }
+
+  const normalizedElements = safeClone(rawElements).map((el, idx) => {
+    const rawType = String(el?.type || 'wall').trim();
+    const mappedType = LEGACY_TYPE_ALIASES[rawType.toLowerCase()] || rawType;
+    if (mappedType !== rawType) {
+      migratedSteps.push(`Normalkan tipe legacy "${rawType}" -> "${mappedType}"`);
+    }
+    const id = el?.id || `el-loaded-${idx + 1}`;
+    return {
+      ...el,
+      id,
+      type: mappedType,
+      position: normalizeVector3(el?.position ?? el?.pos, [0, 0, 0]),
+      dimensions: normalizeVector3(el?.dimensions ?? el?.size, [1, 1, 1]),
+      rotation: normalizeVector3(el?.rotation ?? el?.rot, [0, 0, 0]),
+      hostId: el?.hostId ?? null,
+      locked: Boolean(el?.locked || el?.userLocked),
+      userLocked: Boolean(el?.userLocked || el?.locked),
+    };
+  });
+
+  // Simpan semua field masa depan / tidak dikenal agar tidak hilang saat save ulang (forward-compatible)
+  const unknownExtensions = {
+    ...(srcRaw.unknownExtensions && typeof srcRaw.unknownExtensions === 'object' ? safeClone(srcRaw.unknownExtensions) : {}),
+  };
+  for (const [key, val] of Object.entries(srcRaw)) {
+    if (!KNOWN_DATA_KEYS.has(key) && key !== 'items') {
+      unknownExtensions[key] = safeClone(val);
+    }
+  }
+  const preservedExtensionKeys = Object.keys(unknownExtensions);
+  if (isFutureVersion) {
+    migratedSteps.push(`Forward-compat: file v${sourceVersion} dibuka di v${CURRENT_SCHEMA_VERSION} (${preservedExtensionKeys.length} ekstensi dipertahankan)`);
+  }
+
+  return {
+    src: { ...srcRaw, elements: normalizedElements, unknownExtensions },
+    migrationInfo: {
+      sourceVersion,
+      targetVersion: CURRENT_SCHEMA_VERSION,
+      isFutureVersion,
+      migratedSteps: Array.from(new Set(migratedSteps)),
+      preservedExtensionKeys,
+    },
+  };
+}
+
 export function buildFullProjectPayload(state) {
+  const unknownExtensions =
+    state?.unknownExtensions && typeof state.unknownExtensions === 'object'
+      ? safeClone(state.unknownExtensions)
+      : {};
 
   return {
     format: '3D-PR4Y-PROJECT',
-    version: '16.0',
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    minCompatibleVersion: 1,
+    version: `${CURRENT_SCHEMA_VERSION}.0`,
     software: '3D-PR4Y by Rory Prayana',
     savedAt: new Date().toISOString(),
     summary: {
@@ -67,6 +198,9 @@ export function buildFullProjectPayload(state) {
       cinemaConfig: safeClone(state.cinemaConfig || { enableAo: true, aoStrength: 0.58, enableBloom: true, bloomStrength: 0.36, enableContactShadows: true, enableColorGrade: true, exposure: 1.15, contrast: 1.07, vignette: 0.22 }),
       measurements: safeClone(state.measurements || []),
       environmentConfig: safeClone(state.environmentConfig || { showTerrain: true, terrainType: 'empty_dark', terrainTransparent: true, terrainOpacity: 0.42, timePreset: 'noon', sunHour: 12.5, autoCycle: false, showTrees: true, showMountains: true }),
+      projectDna: state.projectDna ? safeClone(state.projectDna) : null,
+      aiBuildingCodeId: state.aiBuildingCodeId || 'ID_SNI',
+      ...(Object.keys(unknownExtensions).length > 0 ? { unknownExtensions } : {}),
     },
   };
 }
@@ -95,16 +229,7 @@ export function downloadFullProjectFile(state) {
  * sehingga semua elemen, sudut kustom, aksesori atap, material kustom, & level pulih 100% sempurna.
  */
 export function parseProjectPayload(rawObject) {
-  if (!rawObject || typeof rawObject !== 'object') {
-    throw new Error('Format file proyek tidak valid.');
-  }
-
-  // Mendukung format baru v16 (`payload.data`) maupun format lama (`payload.elements` langsung)
-  const src = rawObject.data && typeof rawObject.data === 'object' ? rawObject.data : rawObject;
-
-  if (!Array.isArray(src.elements)) {
-    throw new Error('File proyek tidak memiliki data elemen BIM.');
-  }
+  const { src, migrationInfo } = migrateProjectPayload(rawObject);
 
   const levels =
     Array.isArray(src.levels) && src.levels.length > 0
@@ -210,6 +335,10 @@ export function parseProjectPayload(rawObject) {
     cinemaConfig: src.cinemaConfig && typeof src.cinemaConfig === 'object' ? { enableAo: true, aoStrength: 0.58, enableBloom: true, bloomStrength: 0.36, enableContactShadows: true, enableColorGrade: true, exposure: 1.15, contrast: 1.07, vignette: 0.22, ...src.cinemaConfig } : { enableAo: true, aoStrength: 0.58, enableBloom: true, bloomStrength: 0.36, enableContactShadows: true, enableColorGrade: true, exposure: 1.15, contrast: 1.07, vignette: 0.22 },
     measurements: Array.isArray(src.measurements) ? safeClone(src.measurements) : [],
     environmentConfig: src.environmentConfig && typeof src.environmentConfig === 'object' ? { terrainType: 'empty_dark', terrainTransparent: true, terrainOpacity: 0.42, ...src.environmentConfig } : { showTerrain: true, terrainType: 'empty_dark', terrainTransparent: true, terrainOpacity: 0.42, timePreset: 'noon', sunHour: 12.5, autoCycle: false, showTrees: true, showMountains: true },
+    projectDna: src.projectDna && typeof src.projectDna === 'object' ? safeClone(src.projectDna) : null,
+    aiBuildingCodeId: typeof src.aiBuildingCodeId === 'string' ? src.aiBuildingCodeId : 'ID_SNI',
+    unknownExtensions: src.unknownExtensions && typeof src.unknownExtensions === 'object' ? safeClone(src.unknownExtensions) : {},
+    migrationInfo,
     savedAt: rawObject.savedAt || null,
   };
 }

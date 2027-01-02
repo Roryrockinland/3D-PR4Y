@@ -96,6 +96,8 @@ export function buildWallGeometryWithOpenings(width, height, depth, hostedOpenin
   const safeRightBound = halfW + Math.min(-0.03, Math.min(miter.endFront, miter.endBack) - 0.03);
 
   for (const op of hostedOpenings) {
+    // Arched recessed wall niche (`niche_arch`) is closed on the back face — do NOT punch a through-hole!
+    if (op?.doorStyle === 'niche_arch' || op?.windowStyle === 'niche_arch') continue;
     const [ow, oh] = op.dimensions;
     const offset = op.offsetAlongWall ?? 0;
     const sill = op.sillHeight ?? (op.type === 'window' ? 1.0 : 0);
@@ -127,7 +129,7 @@ export function buildWallGeometryWithOpenings(width, height, depth, hostedOpenin
       const rad = Math.max(0.1, Math.min(hW, hH) / 2);
       holePath.absarc(hCx, hCy, rad, 0, Math.PI * 2, true);
     } else if (isArchedTopOpening(op)) {
-      const archRatio = Math.max(0.2, Math.min(0.49, Number(op.archRatio) || 0.36));
+      const archRatio = Math.max(0.2, Math.min(0.5, Number(op.archRatio) || 0.36));
       const ah = Math.min(hW / 2, hH * archRatio);
       const springY = y1 - ah;
       holePath.moveTo(x0, y0);
@@ -148,7 +150,7 @@ export function buildWallGeometryWithOpenings(width, height, depth, hostedOpenin
   const geometry = new THREE.ExtrudeGeometry(wallShape, {
     depth,
     bevelEnabled: false,
-    curveSegments: 20,
+    curveSegments: 36,
   });
 
   geometry.translate(0, 0, -depth / 2);

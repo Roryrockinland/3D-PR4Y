@@ -19,6 +19,10 @@ import {
   runUnifiedAiQualityGate,
 } from '../engine/aiBlueprintEngine.js';
 import { computeTropicalOrientationAdvice } from '../engine/siteLandEngine.js';
+import { enrichUserPrompt, buildCompactSceneContext, extractProjectDna } from '../engine/aiPromptEnricher.js';
+import { buildCapabilityRegistry, buildScopedCapabilityPrompt } from '../engine/aiCapabilityRegistry.js';
+import { classifyVisionScenario, buildVisionExtractionPrompt, computeImagesFingerprint, cacheVisionDna, getCachedVisionDna } from '../engine/aiVisionFusion.js';
+import { applySemanticAutoFreeze, clearSemanticAutoFreeze } from '../engine/aiActionExecutor.js';
 
 export { repairJsonString, applyAiPatchToProject };
 
@@ -177,9 +181,32 @@ export function resolveAiOutputProject(rawParsed, previousProject = null, specs 
     throw new Error('Respons AI tidak berupa objek JSON valid.');
   }
 
+  // 0. Multi-Intent Direct Actions or Answer-Only Mode (no project overwrite!)
+  if (rawParsed.mode === 'actions' && Array.isArray(rawParsed.actions)) {
+    return {
+      ...(previousProject || { projectName: '3D-PR4Y Project', levels: [], elements: [] }),
+      aiMode: 'actions',
+      aiActions: rawParsed.actions,
+      aiAnswer: String(rawParsed.answer || rawParsed.summary || '').trim(),
+      civilNotes: Array.isArray(rawParsed.civilNotes) ? rawParsed.civilNotes : [],
+    };
+  }
+  if (rawParsed.mode === 'answer' && !Array.isArray(rawParsed.elements) && !Array.isArray(rawParsed.rows)) {
+    return {
+      ...(previousProject || { projectName: '3D-PR4Y Project', levels: [], elements: [] }),
+      aiMode: 'answer',
+      aiAnswer: String(rawParsed.answer || rawParsed.summary || '').trim(),
+      civilNotes: Array.isArray(rawParsed.civilNotes) ? rawParsed.civilNotes : [],
+    };
+  }
+
   // 1. Smart Blueprint Grid Mode -> deterministic airtight millimeter geometry!
   if (rawParsed.mode === 'blueprint' && Array.isArray(rawParsed.rows) && rawParsed.rows.length > 0) {
-    return buildDeterministicFloorplanFromBlueprint(rawParsed, specs);
+    const built = buildDeterministicFloorplanFromBlueprint(rawParsed, specs);
+    return {
+      ...built,
+      projectDna: extractProjectDna(built.elements, built.levels, { buildingCodeId: specs.buildingCodeId || 'ID_SNI', visionDna: specs.visionDna || null }),
+    };
   }
 
   const looksLikePatch =
@@ -190,17 +217,32 @@ export function resolveAiOutputProject(rawParsed, previousProject = null, specs 
         Array.isArray(rawParsed.remove)));
 
   if (looksLikePatch && previousProject && Array.isArray(previousProject.elements)) {
-    const merged = applyAiPatchToProject(previousProject, rawParsed);
-    return enforceSmartAiConstraints(validateAndSnapAiProject(merged), {
+    const frozenBase = specs.enableAutoFreeze
+      ? { ...previousProject, elements: applySemanticAutoFreeze(previousProject.elements, specs.rawPrompt || '', specs.selectedElement || null) }
+      : previousProject;
+    const merged = applyAiPatchToProject(frozenBase, rawParsed);
+    const enforced = enforceSmartAiConstraints(validateAndSnapAiProject(merged), {
       widthM: Number(specs.scaleWidthM) || 0,
       lengthM: Number(specs.landLengthM) || 0,
+      siteConfig: specs.siteConfig || null,
     });
+    const unfrozen = specs.enableAutoFreeze ? { ...enforced, elements: clearSemanticAutoFreeze(enforced.elements) } : enforced;
+    return {
+      ...unfrozen,
+      projectDna: extractProjectDna(unfrozen.elements, unfrozen.levels, { buildingCodeId: specs.buildingCodeId || 'ID_SNI', visionDna: specs.visionDna || null }),
+    };
   }
-  return enforceSmartAiConstraints(validateAndSnapAiProject(rawParsed), {
+  const finalBuilt = enforceSmartAiConstraints(validateAndSnapAiProject(rawParsed), {
     widthM: Number(specs.scaleWidthM) || 0,
     lengthM: Number(specs.landLengthM) || 0,
+    siteConfig: specs.siteConfig || null,
   });
+  return {
+    ...finalBuilt,
+    projectDna: extractProjectDna(finalBuilt.elements, finalBuilt.levels, { buildingCodeId: specs.buildingCodeId || 'ID_SNI', visionDna: specs.visionDna || null }),
+  };
 }
+
 
 function snapAngleToRightAngles(rad) {
   const n = Number(rad) || 0;
@@ -1728,11 +1770,32 @@ export async function generateProjectViaAi({
   continueMode = false,
   siteConfig = null,
   budgetTargetIdr = 0,
+  buildingCodeId = 'ID_SNI',
+  projectDna = null,
+  glbCatalog = [],
+  userTier = 'FREE',
 }) {
   const cfg = config || loadAiConfig();
   const widthM = Number(siteConfig?.widthM) || Number(scaleWidthM) || 8;
   const lengthM = Number(siteConfig?.depthM) || Number(landLengthM) || null;
   const calibration = getModelCalibrationHints(cfg.provider, cfg.model);
+  const enriched = enrichUserPrompt(prompt, {
+    scaleWidthM: widthM,
+    landLengthM: lengthM || 12,
+    floorCount,
+    buildingShape,
+    roofStyle,
+    budgetTargetIdr,
+    siteConfig,
+    buildingCodeId,
+    projectDna,
+    selectedElement,
+    images,
+    hasPreviousProject: Boolean(previousProject),
+    workMode: continueMode ? 'continue' : 'new',
+  });
+  const capRegistry = buildCapabilityRegistry({ glbCatalog, userTier });
+  const scopedCapabilityBlock = buildScopedCapabilityPrompt(enriched.intent, capRegistry);
   const tropical = computeTropicalOrientationAdvice(
     Number(siteConfig?.northAngle) || 0,
     siteConfig?.roadSide || 'south'
@@ -1755,6 +1818,8 @@ export async function generateProjectViaAi({
         }`
       : '';
   const specLines = [
+    enriched.technicalBriefText,
+    scopedCapabilityBlock,
     siteConstraintLine,
     tropical.note,
     budgetTargetIdr > 0 ? `TARGET BUDGET KONSTRUKSI KLIEN: Rp ${Math.round(Number(budgetTargetIdr) / 1_000_000)} juta (sesuaikan luas & material agar realistis).` : '',
@@ -1770,42 +1835,41 @@ export async function generateProjectViaAi({
   const historyLines = Array.isArray(chatHistory) && chatHistory.length > 0
     ? '\nRiwayat percakapan sebelumnya:\n' +
       chatHistory
-        .slice(-8)
-        .map((m) => (m.role === 'user' ? 'Client: ' : 'AI Architect: ') + String(m.text || '').slice(0, 500))
+        .slice(-6)
+        .map((m) => (m.role === 'user' ? 'Client: ' : 'AI Architect: ') + String(m.text || '').slice(0, 420))
         .join('\n')
     : '';
 
   const selectedNote = selectedElement
-    ? '\nElemen yang SEDANG DIPILIH user di kanvas 3D (fokuskan edit/perbaikan properti ke sini bila relevan): ' +
+    ? '\nElemen yang SEDANG DIPILIH user di kanvas 3D (Point-to-Edit — fokuskan edit ke sini, JANGAN ubah elemen lain): ' +
       JSON.stringify(selectedElement).slice(0, 1200)
     : '';
 
-  const previousJsonNote = previousProject
+  // Token-Saving Strategy #2: Compact Scene Context (~600-1,500 tokens instead of 28KB raw JSON dump!)
+  const compactScene = previousProject
+    ? buildCompactSceneContext(previousProject, { selectedElement, siteConfig, projectDna })
+    : '';
+  const previousJsonNote = compactScene
     ? (continueMode
         ? '\nMODE LANJUTKAN / PATCH AKTIF — JANGAN MULAI ULANG DARI NOL!\n' +
-          'Anda BOLEH mengembalikan JSON patch ringkas untuk memperbaiki, melengkapi properti/elemen yang kosong, atau menambah objek baru tanpa menghapus elemen lain yang sudah bagus:\n' +
-          '{ "mode": "patch", "add": [ ...elemenBaru ], "update": [ { "id": "id-elemen-eksisting", ...propertiYangDiperbaikiAtauDiisi } ], "remove": [ "id-opsional" ], "civilNotes": ["..."] }\n' +
-          'Atau kembalikan JSON proyek penuh jika perubahan menyangkut tata letak menyeluruh.\n'
+          'Kembalikan JSON patch ringkas untuk memperbaiki/menambah objek tanpa merusak elemen lain:\n' +
+          '{ "mode": "patch", "add": [ ...elemenBaru ], "update": [ { "id": "id-elemen-eksisting", ...propertiDiubah } ], "remove": [ "id-opsional" ], "civilNotes": ["..."] }\n'
         : '\n') +
-      'Model JSON proyek saat ini (pertahankan elemen yang sudah benar):\n' +
-      JSON.stringify(previousProject).slice(0, 28000)
+      'Ringkasan Model BIM Aktif (Compact Scene Context):\n' +
+      compactScene.slice(0, 7500)
     : '';
 
-  // 2-STEP VISION WORKFLOW: Jika user mengunggah gambar denah, minta AI MEMBACA DENAH terlebih dahulu
-  // (nama ruangan, ukuran, dinding luar/sekat, pintu & ayunan, jendela, teras, kamar mandi, atap, kolom sudut saja)
-  // lalu hasil pembacaan tersebut diteruskan ke tahap perakitan 3D-PR4Y lengkap!
-  let denahReadingSummary = '';
-  if (images.length > 0 && typeof cfg === 'object' && cfg.provider !== 'proxy') {
-    const VISION_READ_PROMPT =
-      'Baca gambar denah arsitektur terlampir secara teliti sebagai Arsitek Senior Indonesia. ' +
-      'Jangan buat kode JSON 3D dulu — tuliskan ringkasan terstruktur singkat (maks 10 baris) berisi: ' +
-      '(1) Ukuran total bangunan & orientasi tampak depan (+Z); ' +
-      '(2) Daftar SEMUA ruangan beserta posisi relatif (kiri/tengah/kanan, depan/belakang) dan ukuran perkiraan; ' +
-      '(3) Posisi dinding luar & dinding sekat antar ruang (pastikan tertutup rapat); ' +
-      '(4) Posisi pintu (+ arah bukaan) & jendela (bovenlight untuk KM/WC); ' +
-      '(5) Teras/carport (jika ada, wajib pelat lantai sendiri); ' +
-      '(6) Kolom HANYA di sudut/persimpangan dinding (bukan di tengah ruang); ' +
-      '(7) Tipe atap yang cocok menutupi seluruh bangunan.';
+  // 2-STEP VISION WORKFLOW (Skenario A Foto Saja vs Skenario B Dual-Authority Fusion + Session Vision DNA Cache!)
+  const visionCls = classifyVisionScenario(images);
+  const visionFingerprint = computeImagesFingerprint(images);
+  const cachedVision = visionFingerprint ? getCachedVisionDna('active_session', visionFingerprint) : null;
+  let denahReadingSummary = cachedVision?.dnaText || '';
+  if (images.length > 0 && !denahReadingSummary && typeof cfg === 'object' && cfg.provider !== 'proxy') {
+    const VISION_READ_PROMPT = buildVisionExtractionPrompt(images, {
+      widthM,
+      lengthM: lengthM || 12,
+      codeLabel: enriched.codeProfile.shortLabel,
+    });
     try {
       if (cfg.provider === 'portal_hosted') {
         const vRes = await fetch('/api/v1/ai/chat/completions', {
@@ -1883,10 +1947,13 @@ export async function generateProjectViaAi({
     } catch {
       // Fallback gracefully to direct single-pass Vision-to-BIM
     }
+    if (denahReadingSummary && visionFingerprint) {
+      cacheVisionDna('active_session', visionFingerprint, denahReadingSummary, visionCls.scenario);
+    }
   }
 
   const denahNote = denahReadingSummary
-    ? '\n\nHASIL PEMBACAAN DENAH OLEH AI (Tahap 1 — WAJIB dijadikan acuan utama koordinat, ruangan, dinding, bukaan, teras, dan atap):\n' +
+    ? `\n\nHASIL EKSTRAKSI VISION (${visionCls.scenario} — WAJIB dijadikan acuan utama):\n` +
       denahReadingSummary.slice(0, 3500) + '\n'
     : '';
 

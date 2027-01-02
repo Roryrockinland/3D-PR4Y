@@ -1,5 +1,8 @@
 import React from 'react';
 import { Trash2, Link2, Compass, Boxes, Tags, Lock, Unlock, Copy, RotateCw, FlipHorizontal2, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
+import GlbAnimControlCard from './GlbAnimControlCard';
+import GlbSmartPlacementCard from './GlbSmartPlacementCard';
+import WalkInteractionCard from './WalkInteractionCard';
 import { DOOR_3D_STYLES, WINDOW_3D_STYLES } from '../engine/sample3dCatalog';
 import { ROOF_STYLES_META, ROOF_ADDONS_META } from '../engine/roofGeometry';
 import { STAIR_STYLES_META, computeStairMetrics, getSortedLevels } from '../engine/stairGeometry';
@@ -1868,6 +1871,10 @@ export default function PropertiesPanel() {
             </div>
           </div>
 
+          <GlbSmartPlacementCard element={selected} updateElement={updateElement} />
+          <WalkInteractionCard element={selected} updateElement={updateElement} />
+          <GlbAnimControlCard element={selected} updateElement={updateElement} />
+
           <button
             onClick={() => setShowSampleAssetsModal(true)}
             className="w-full mt-1 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white"
@@ -1875,6 +1882,17 @@ export default function PropertiesPanel() {
             Buka Library Property
           </button>
         </div>
+      )}
+
+      {/* Label & Aksi Walk (Tidur / Duduk) untuk semua objek 3D bawaan non-struktural */}
+      {selected.type !== 'glbmodel' &&
+        !['wall', 'glassWall', 'curvedWall', 'floor', 'ceiling', 'roof', 'sengRoof', 'door', 'window', 'column', 'beam', 'foundation', 'stair', 'room', 'dimension', 'label'].includes(selected.type) && (
+          <WalkInteractionCard element={selected} updateElement={updateElement} />
+        )}
+
+      {/* Kontrol animasi GLB otomatis muncul jika elemen non-glbmodel memakai file .glb beranimasi (mis. pintu/furniture/sanitair) */}
+      {selected.type !== 'glbmodel' && (selected.customGlbId || selected.customGlbUrl) && (
+        <GlbAnimControlCard element={selected} updateElement={updateElement} />
       )}
 
       {/* v17.0: Multi-Story Parametric Stair Engine Controls (Lantai 1 -> Lantai 2..LN) */}

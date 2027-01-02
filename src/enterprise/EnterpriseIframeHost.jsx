@@ -74,7 +74,7 @@ export default function EnterpriseIframeHost() {
       new Promise((resolve) => {
         pendingResolvers.push(resolve);
         postToViewer(BRIDGE_MSG.REQUEST_CAPTURE, { requestId: Date.now() });
-        setTimeout(() => resolve(null), 2000);
+        setTimeout(() => resolve(null), 8000);
       });
     return () => {
       window.removeEventListener('message', onCaptureReply);
@@ -139,6 +139,11 @@ export default function EnterpriseIframeHost() {
         return;
       }
 
+      if (msg.type === 'PR4Y_CAMERA_STATE' && msg.payload?.pos && msg.payload?.target) {
+        window.__PR4Y_LAST_CAM__ = msg.payload;
+        return;
+      }
+
       if (msg.type === 'PR4Y_SAVE_ANGLE_SHOT' && msg.payload?.dataUrl) {
         const st = useBimStore.getState();
         const thumb2d = render2dPlanThumbDataUrl(st.elements);
@@ -198,30 +203,61 @@ export default function EnterpriseIframeHost() {
     });
   }, [viewerReady, elements]);
 
-  // Core -> Viewer HEAVY state sync (excludes selectedId/selectedIds so clicks are < 5ms instant!)
+  const enterpriseOverlay = useBimStore((s) => s.enterpriseOverlay);
+  const hiddenSegments = useBimStore((s) => s.hiddenSegments);
+  const hiddenElementIds = useBimStore((s) => s.hiddenElementIds);
+  const dollhouseMode = useBimStore((s) => s.dollhouseMode);
+  const lineArtMode = useBimStore((s) => s.lineArtMode);
+  const showRccOverlay = useBimStore((s) => s.showRccOverlay);
+  const showConduitXray = useBimStore((s) => s.showConduitXray);
+  const showElectricityLabels = useBimStore((s) => s.showElectricityLabels);
+  const siteConfig = useBimStore((s) => s.siteConfig);
+
+  // Core -> Viewer HEAVY state sync (debounced 120ms so sliders/edits stay super smooth!)
+  useEffect(() => {
+    if (!viewerReady) return undefined;
+    const t = setTimeout(() => {
+      const curState = useBimStore.getState();
+      const payload = buildProjectSnapshotPayload({
+        elements,
+        hiddenSegments,
+        hiddenElementIds,
+        levels,
+        materials,
+        families,
+        activeLevel,
+        selectedId: curState.selectedId,
+        selectedIds: curState.selectedIds,
+        visualStyle,
+        xrayConfig,
+        sectionCut,
+        lightsEnabled,
+        sunPath,
+        environmentConfig,
+        companyName,
+        licenseInfo,
+        enterpriseConfig,
+        enterpriseOverlay,
+        dollhouseMode,
+        lineArtMode,
+        showRccOverlay,
+        showConduitXray,
+        showElectricityLabels,
+        siteConfig,
+      });
+      postToViewer(BRIDGE_MSG.SYNC_STATE, payload);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [viewerReady, elements, hiddenSegments, hiddenElementIds, levels, materials, families, activeLevel, visualStyle, xrayConfig, sectionCut, lightsEnabled, sunPath, environmentConfig, companyName, licenseInfo, enterpriseConfig, enterpriseOverlay, dollhouseMode, lineArtMode, showRccOverlay, showConduitXray, showElectricityLabels, siteConfig]);
+
+  // Send Core's active camera angle to Enterprise immediately when iframe is ready (exact fov:45 handoff!)
   useEffect(() => {
     if (!viewerReady) return;
-    const curState = useBimStore.getState();
-    const payload = buildProjectSnapshotPayload({
-      elements,
-      levels,
-      materials,
-      families,
-      activeLevel,
-      selectedId: curState.selectedId,
-      selectedIds: curState.selectedIds,
-      visualStyle,
-      xrayConfig,
-      sectionCut,
-      lightsEnabled,
-      sunPath,
-      environmentConfig,
-      companyName,
-      licenseInfo,
-      enterpriseConfig,
-    });
-    postToViewer(BRIDGE_MSG.SYNC_STATE, payload);
-  }, [viewerReady, elements, levels, materials, families, activeLevel, visualStyle, xrayConfig, sectionCut, lightsEnabled, sunPath, environmentConfig, companyName, licenseInfo, enterpriseConfig]);
+    const cam = window.__PR4Y_LAST_CAM__ || window.__PR4Y_GET_CAMERA_STATE__?.();
+    if (cam?.pos && cam?.target) {
+      postToViewer('PR4Y_SET_CAMERA', { ...cam, instant: true });
+    }
+  }, [viewerReady]);
 
   // Core -> Viewer LIGHTWEIGHT selection-only sync (zero geometry rebuild, < 5ms!)
   useEffect(() => {
@@ -241,26 +277,12 @@ export default function EnterpriseIframeHost() {
         className="w-full h-full border-0 block"
       />
 
-      {/* Minimal status chip & fallback switch */}
-      <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 rounded-xl bg-slate-950/88 border border-violet-400/40 px-2.5 py-1.5 text-[10.5px] text-slate-200 shadow-xl backdrop-blur-md">
-        <span className={`w-2 h-2 rounded-full ${viewerReady ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
-        <span className="font-bold text-violet-200">
+      {/* Status badge only — mode switching now lives permanently in Viewport3D top-right bar */}
+      <div className="pointer-events-none absolute bottom-3 right-3 z-30 flex items-center gap-1.5 rounded-lg bg-slate-950/82 border border-violet-400/35 px-2 py-1 text-[10px] text-slate-200 shadow-lg backdrop-blur-md">
+        <span className={`w-1.5 h-1.5 rounded-full ${viewerReady ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
+        <span className="font-semibold text-violet-200">
           {viewerReady ? 'Enterprise Sync 1:1' : 'Memuat Studio...'}
         </span>
-        <button
-          type="button"
-          onClick={() => setEnterpriseEngine('webgl2')}
-          className="ml-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-violet-600 text-slate-200 hover:text-white font-semibold flex items-center gap-1 transition"
-        >
-          <Layers size={10} /> WebGL2
-        </button>
-        <button
-          type="button"
-          onClick={() => setRenderQualityMode('standard')}
-          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-sky-600 text-slate-200 hover:text-white font-semibold flex items-center gap-1 transition"
-        >
-          <RotateCcw size={10} /> 3D Biasa
-        </button>
       </div>
 
       {/* Fallback banner if WebGPU crashes or fails to load */}

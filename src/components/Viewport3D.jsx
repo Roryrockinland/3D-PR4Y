@@ -1,6 +1,6 @@
 import React, { useMemo, useEffect, useRef, useState, Suspense } from 'react';
 import ErrorBoundary from './ErrorBoundary';
-import { Hand, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, Plus, Layers } from 'lucide-react';
+import { Hand, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RotateCcw, Plus, Layers, GripHorizontal, ChevronUp, ChevronDown } from 'lucide-react';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Grid, GizmoHelper, GizmoViewport, Line, Html, Edges } from '@react-three/drei';
@@ -24,10 +24,13 @@ const EnterpriseStage = React.lazy(() => import('../enterprise/EnterpriseStage')
 const EnterpriseWallOverlays = React.lazy(() => import('../enterprise/EnterpriseWallOverlays'));
 const EnterpriseIframeHost = React.lazy(() => import('../enterprise/EnterpriseIframeHost'));
 import { AutoElectricityCables3D } from './MouldingAndMepMesh';
+import { RccRebarOverlay3D, ConduitXrayOverlay3D } from './RccRebarOverlay3D';
+import StudioQuickToolbar3D from './StudioQuickToolbar3D';
 import { computeSunLighting } from '../engine/environmentEngine';
 import { getSortedLevels, isStairVisibleOnLevel } from '../engine/stairGeometry';
 import { getWallShapePreviewWorldPoints, getWallShapeMetaInfo } from '../engine/wallShapeEngine';
 import { createResilientWebGLRenderer, releaseWebGLRenderer } from '../utils/webglRenderer';
+import { markShadowDirty } from '../utils/viewportPerfState';
 import Software3DFallback from './Software3DFallback';
 
 function VerticalDragPlane({ anchor, onMove, onUp }) {
@@ -51,7 +54,7 @@ function VerticalDragPlane({ anchor, onMove, onUp }) {
   );
 }
 
-function CameraPanRig({ controlsRef, panCommand, cameraPreset, elements }) {
+function CameraPanRig({ controlsRef, glRef, panCommand, cameraPreset, elements }) {
   const { camera } = useThree();
 
   useEffect(() => {
@@ -120,6 +123,11 @@ function CameraPanRig({ controlsRef, panCommand, cameraPreset, elements }) {
     ctrl.update();
   }, [panCommand, camera, controlsRef]);
 
+  // Mark shadow map dirty only when geometry/elements actually change (no dynamic DPR resizing on orbit!)
+  useEffect(() => {
+    markShadowDirty();
+  }, [elements]);
+
   return null;
 }
 
@@ -127,7 +135,71 @@ export default function Viewport3D() {
   const controlsRef = useRef(null);
   const glRef = useRef(null);
   const [canvasKey, setCanvasKey] = React.useState(0);
+  const showRccOverlay = useBimStore((s) => Boolean(s.showRccOverlay));
+  const setShowRccOverlay = useBimStore((s) => s.setShowRccOverlay);
+  const toggleRccOverlay = useBimStore((s) => s.toggleRccOverlay);
+  const showConduitXray = useBimStore((s) => Boolean(s.showConduitXray));
+  const setShowConduitXray = useBimStore((s) => s.setShowConduitXray);
+  const lineArtMode = useBimStore((s) => Boolean(s.lineArtMode));
+  const toggleLineArtMode = useBimStore((s) => s.toggleLineArtMode);
+  const cameraScenes = useBimStore((s) => s.cameraScenes || []);
+  const addCameraScene = useBimStore((s) => s.addCameraScene);
+  const deleteCameraScene = useBimStore((s) => s.deleteCameraScene);
+  const pendingCameraJump = useBimStore((s) => s.pendingCameraJump);
+  const clearPendingCameraJump = useBimStore((s) => s.clearPendingCameraJump);
   const showNewProjectModal = useBimStore((s) => s.showNewProjectModal);
+
+  const handleSaveScene = () => {
+    const ctrl = controlsRef.current;
+    const cam = ctrl?.object;
+    if (!cam || !ctrl?.target) return;
+    const nextIdx = cameraScenes.length + 1;
+    const entry = {
+      id: `scene_${Date.now().toString(36)}`,
+      name: `Scene ${nextIdx}`,
+      pos: [cam.position.x, cam.position.y, cam.position.z],
+      target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+    };
+    addCameraScene(entry);
+  };
+
+  const handleJumpScene = (sc) => {
+    const ctrl = controlsRef.current;
+    const cam = ctrl?.object;
+    if (!cam || !ctrl?.target || !sc?.pos || !sc?.target) return;
+    cam.position.set(sc.pos[0], sc.pos[1], sc.pos[2]);
+    ctrl.target.set(sc.target[0], sc.target[1], sc.target[2]);
+    ctrl.update();
+    useBimStore.getState().setStatusMessage(`Berpindah ke ${sc.name || sc.label || 'Scene'}.`);
+  };
+
+  const handleDeleteScene = (id) => {
+    deleteCameraScene(id);
+  };
+
+  useEffect(() => {
+    if (!pendingCameraJump || !controlsRef.current) return;
+    const ctrl = controlsRef.current;
+    const cam = ctrl.object;
+    if (!cam || !ctrl.target) return;
+    if (Array.isArray(pendingCameraJump.pos) && Array.isArray(pendingCameraJump.target)) {
+      cam.position.set(pendingCameraJump.pos[0], pendingCameraJump.pos[1], pendingCameraJump.pos[2]);
+      ctrl.target.set(pendingCameraJump.target[0], pendingCameraJump.target[1], pendingCameraJump.target[2]);
+      ctrl.update();
+    } else if (pendingCameraJump.preset) {
+      const dist = 16;
+      if (pendingCameraJump.preset === 'front') cam.position.set(0, 4.5, dist);
+      else if (pendingCameraJump.preset === 'top') cam.position.set(0, 22, 0.01);
+      else if (pendingCameraJump.preset === 'side') cam.position.set(dist, 4.5, 0);
+      else cam.position.set(12, 9.5, 14);
+      ctrl.target.set(0, 1.5, 0);
+      ctrl.update();
+    }
+    if (pendingCameraJump.label) {
+      useBimStore.getState().setStatusMessage(pendingCameraJump.label);
+    }
+    clearPendingCameraJump();
+  }, [pendingCameraJump, clearPendingCameraJump]);
   const setViewMode = useBimStore((s) => s.setViewMode);
   const elements = useBimStore((s) => s.elements);
   const aiBuildActive = useAiBuildStore((s) => s.active);
@@ -178,7 +250,10 @@ export default function Viewport3D() {
   const moveLevelElements = useBimStore((s) => s.moveLevelElements);
   const environmentConfig = useBimStore((s) => s.environmentConfig);
   const renderQualityMode = useBimStore((s) => s.renderQualityMode);
+  const setRenderQualityMode = useBimStore((s) => s.setRenderQualityMode);
   const enterpriseEngine = useBimStore((s) => s.enterpriseEngine || 'webgl2');
+  const setEnterpriseEngine = useBimStore((s) => s.setEnterpriseEngine);
+  const isWebgpuEnterprise = renderQualityMode === 'enterprise' && enterpriseEngine === 'webgpu';
   const concealedCables = useBimStore((s) => s.concealedCables);
   const selectedId = useBimStore((s) => s.selectedId);
   const cinemaConfig = useBimStore((s) => s.cinemaConfig);
@@ -193,7 +268,37 @@ export default function Viewport3D() {
   const startWallShapeRectDraw = useBimStore((s) => s.startWallShapeRectDraw);
   const updateWallShapeRectDraw = useBimStore((s) => s.updateWallShapeRectDraw);
   const finishWallShapeRectDraw = useBimStore((s) => s.finishWallShapeRectDraw);
-  const [undergroundView, setUndergroundView] = useState(false);
+  const undergroundView = useBimStore((s) => Boolean(s.undergroundView));
+  const [panDockMinimized, setPanDockMinimized] = useState(false);
+  const [panDockOffset, setPanDockOffset] = useState({ x: 0, y: 0 });
+  const panDockDragRef = useRef(null);
+
+  const handlePanDockDragStart = (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    panDockDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: panDockOffset.x,
+      originY: panDockOffset.y,
+    };
+    const onMove = (ev) => {
+      if (!panDockDragRef.current) return;
+      const dx = ev.clientX - panDockDragRef.current.startX;
+      const dy = ev.clientY - panDockDragRef.current.startY;
+      setPanDockOffset({
+        x: Math.round(panDockDragRef.current.originX + dx),
+        y: Math.round(panDockDragRef.current.originY + dy),
+      });
+    };
+    const onUp = () => {
+      panDockDragRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const dynamicGridSize = Math.max(
     40,
     Math.ceil(Math.max(Number(budgetConfig?.buildingLength) || 8, Number(budgetConfig?.buildingWidth) || 6) * 2.5)
@@ -300,7 +405,7 @@ export default function Viewport3D() {
           : activeTool === 'panCanvas'
           ? THREE.MOUSE.PAN
           : THREE.MOUSE.ROTATE,
-      MIDDLE: THREE.MOUSE.DOLLY,
+      MIDDLE: THREE.MOUSE.ROTATE,
       RIGHT: activeTool === 'panCanvas' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
     }),
     [activeTool]
@@ -552,54 +657,117 @@ export default function Viewport3D() {
       <AiBuildHudOverlay />
       <SectionCutHud />
 
-      {/* v15.0: Kontrol Geser Canvas 3D (Pan Samping/Atas/Bawah + Reset Kamera + Underground View) */}
-      <div className={`absolute bottom-20 z-20 flex flex-col items-center gap-1 bg-slate-900/95 border border-slate-700 p-1.5 rounded-xl shadow-xl transition-all ${rightPanelCollapsed ? 'right-3' : 'right-[340px]'}`}>
-        <button
-          type="button"
-          onClick={() => setUndergroundView((v) => !v)}
-          className={`w-full flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
-            undergroundView
-              ? 'bg-purple-600 text-white shadow shadow-purple-500/40'
-              : 'bg-slate-800 text-purple-300 hover:bg-slate-700'
+      {/* Permanent Mode Switcher (never disappears when switching WebGL2 / WebGPU / Pro / 3D Biasa!) */}
+      {!showNewProjectModal && (
+        <div
+          className={`absolute top-3 z-30 flex items-center gap-1 rounded-xl bg-slate-950/90 border border-slate-700/85 p-1 text-[10px] shadow-xl backdrop-blur-md transition-all ${
+            rightPanelCollapsed || isWebgpuEnterprise ? 'right-3' : 'right-[340px]'
           }`}
-          title="Lihat Bawah Tanah (Pondasi, Cakar Ayam, Tiang Pancang & Pipa Y < 0)"
         >
-          <Layers size={12} />
-          <span>{undergroundView ? 'Ground: ON' : 'Underground'}</span>
-        </button>
-        <button
-          onClick={() => setActiveTool(activeTool === 'panCanvas' ? 'select' : 'panCanvas')}
-          className={`w-full flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
-            activeTool === 'panCanvas'
-              ? 'bg-sky-500 text-white shadow'
-              : 'bg-slate-800 text-sky-300 hover:bg-slate-700'
-          }`}
-          title="Geser Canvas 3D dengan klik-kiri seret (H)"
-        >
-          <Hand size={12} />
-          <span>{activeTool === 'panCanvas' ? 'Pan: ON' : 'Geser'}</span>
-        </button>
-        <div className="grid grid-cols-3 gap-0.5">
-          <div />
-          <button onClick={() => triggerCanvasPan(0, -1)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas Maju/Atas">
-            <ArrowUp size={12} />
-          </button>
-          <div />
-          <button onClick={() => triggerCanvasPan(-1, 0)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas ke Kiri">
-            <ArrowLeft size={12} />
-          </button>
-          <button onClick={triggerCanvasResetView} className="p-1 rounded bg-slate-800 hover:bg-amber-600 text-amber-300 hover:text-white" title="Reset Posisi Kamera">
-            <RotateCcw size={11} />
-          </button>
-          <button onClick={() => triggerCanvasPan(1, 0)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas ke Kanan">
-            <ArrowRight size={12} />
-          </button>
-          <div />
-          <button onClick={() => triggerCanvasPan(0, 1)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas Mundur/Bawah">
-            <ArrowDown size={12} />
-          </button>
-          <div />
+          {[
+            { id: 'standard', label: '3D Biasa', activeCls: 'bg-sky-600 text-white' },
+            { id: 'cinema_vray', label: 'Pro', activeCls: 'bg-amber-500 text-slate-950' },
+            { id: 'enterprise', label: 'Enterprise', activeCls: 'bg-violet-600 text-white' },
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setRenderQualityMode(m.id)}
+              className={`px-2 py-0.5 rounded-lg font-bold transition whitespace-nowrap ${
+                renderQualityMode === m.id ? m.activeCls : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+          {renderQualityMode === 'enterprise' && (
+            <>
+              <span className="h-3.5 w-px bg-slate-700 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => setEnterpriseEngine(enterpriseEngine === 'webgpu' ? 'webgl2' : 'webgpu')}
+                className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-violet-500/40 text-violet-200 font-semibold whitespace-nowrap border border-violet-500/40"
+                title="Beralih engine Enterprise antara WebGL2 (1-canvas cepat) dan WebGPU Studio (iframe)"
+              >
+                {enterpriseEngine === 'webgpu' ? 'WebGPU' : 'WebGL2'}
+              </button>
+            </>
+          )}
         </div>
+      )}
+
+      <StudioQuickToolbar3D
+        showRccOverlay={showRccOverlay}
+        onToggleRccOverlay={toggleRccOverlay}
+        showConduitXray={showConduitXray}
+        onToggleConduitXray={setShowConduitXray}
+        lineArtMode={lineArtMode}
+        onToggleLineArtMode={toggleLineArtMode}
+        cameraScenes={cameraScenes}
+        onSaveScene={handleSaveScene}
+        onJumpScene={handleJumpScene}
+        onDeleteScene={handleDeleteScene}
+      />
+
+      {/* Kontrol Geser Canvas 3D (Draggable & Minimizable di Semua Mode) */}
+      <div
+        style={{ transform: `translate(${panDockOffset.x}px, ${panDockOffset.y}px)` }}
+        className={`absolute bottom-20 z-20 flex flex-col items-center gap-1 bg-slate-900/95 border border-slate-700 p-1.5 rounded-xl shadow-xl select-none ${rightPanelCollapsed ? 'right-3' : 'right-[340px]'}`}
+      >
+        <div
+          onPointerDown={handlePanDockDragStart}
+          title="Seret untuk memindahkan panel navigasi"
+          className="w-full flex items-center justify-between gap-1.5 px-1 py-0.5 rounded-md cursor-grab active:cursor-grabbing text-[10px] text-slate-400 hover:text-slate-200"
+        >
+          <span className="inline-flex items-center gap-1 font-bold">
+            <GripHorizontal size={11} /> {panDockMinimized ? 'Geser' : 'Nav'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPanDockMinimized((v) => !v)}
+            className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+            title={panDockMinimized ? 'Tampilkan kontrol geser' : 'Minimize kontrol geser'}
+          >
+            {panDockMinimized ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+          </button>
+        </div>
+        {!panDockMinimized && (
+          <>
+            <button
+              onClick={() => setActiveTool(activeTool === 'panCanvas' ? 'select' : 'panCanvas')}
+              className={`w-full flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                activeTool === 'panCanvas'
+                  ? 'bg-sky-500 text-white shadow'
+                  : 'bg-slate-800 text-sky-300 hover:bg-slate-700'
+              }`}
+              title="Geser Canvas 3D dengan klik-kiri seret (H)"
+            >
+              <Hand size={12} />
+              <span>{activeTool === 'panCanvas' ? 'Pan: ON' : 'Geser'}</span>
+            </button>
+            <div className="grid grid-cols-3 gap-0.5">
+              <div />
+              <button onClick={() => triggerCanvasPan(0, -1)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas Maju/Atas">
+                <ArrowUp size={12} />
+              </button>
+              <div />
+              <button onClick={() => triggerCanvasPan(-1, 0)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas ke Kiri">
+                <ArrowLeft size={12} />
+              </button>
+              <button onClick={triggerCanvasResetView} className="p-1 rounded bg-slate-800 hover:bg-amber-600 text-amber-300 hover:text-white" title="Reset Posisi Kamera">
+                <RotateCcw size={11} />
+              </button>
+              <button onClick={() => triggerCanvasPan(1, 0)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas ke Kanan">
+                <ArrowRight size={12} />
+              </button>
+              <div />
+              <button onClick={() => triggerCanvasPan(0, 1)} className="p-1 rounded bg-slate-800 hover:bg-sky-600 text-slate-200" title="Geser Canvas Mundur/Bawah">
+                <ArrowDown size={12} />
+              </button>
+              <div />
+            </div>
+          </>
+        )}
       </div>
 
       <ErrorBoundary
@@ -620,11 +788,16 @@ export default function Viewport3D() {
         <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-400 text-xs font-medium">
           Viewport 3D siap dijalankan setelah project dipilih...
         </div>
-      ) : renderQualityMode === 'enterprise' && enterpriseEngine === 'webgpu' ? (
-        <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-violet-200 text-sm font-semibold">Memuat PR4Y Enterprise WebGPU Viewer...</div>}>
-          <EnterpriseIframeHost />
-        </Suspense>
       ) : (
+      <>
+      {isWebgpuEnterprise ? (
+        <div className="w-full h-full">
+          <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-violet-200 text-sm font-semibold">Memuat PR4Y Enterprise WebGPU Viewer...</div>}>
+            <EnterpriseIframeHost />
+          </Suspense>
+        </div>
+      ) : (
+      <div className="w-full h-full">
       <Canvas
         key={canvasKey}
         shadows={gfxPreset.shadows || renderQualityMode === 'cinema_vray' || renderQualityMode === 'enterprise'}
@@ -649,6 +822,38 @@ export default function Viewport3D() {
         onCreated={({ gl, scene, camera }) => {
           glRef.current = gl;
           gl.localClippingEnabled = true;
+          if (window.__PR4Y_LAST_CAM__?.pos && window.__PR4Y_LAST_CAM__?.target) {
+            const lc = window.__PR4Y_LAST_CAM__;
+            camera.position.set(lc.pos[0], lc.pos[1], lc.pos[2]);
+            if (Number.isFinite(lc.fov)) {
+              camera.fov = lc.fov;
+              camera.updateProjectionMatrix();
+            }
+            if (controlsRef.current) {
+              controlsRef.current.target.set(lc.target[0], lc.target[1], lc.target[2]);
+              controlsRef.current.update();
+            }
+          }
+          window.__PR4Y_GET_CAMERA_STATE__ = () => ({
+            pos: [camera.position.x, camera.position.y, camera.position.z],
+            target: controlsRef.current
+              ? [controlsRef.current.target.x, controlsRef.current.target.y, controlsRef.current.target.z]
+              : [0, 1.8, 0],
+            fov: camera.fov,
+          });
+          window.__PR4Y_SET_CAMERA_STATE__ = (camSt) => {
+            if (!camSt?.pos || !camSt?.target) return;
+            camera.position.set(camSt.pos[0], camSt.pos[1], camSt.pos[2]);
+            if (Number.isFinite(camSt.fov)) {
+              camera.fov = camSt.fov;
+              camera.updateProjectionMatrix();
+            }
+            if (controlsRef.current) {
+              controlsRef.current.target.set(camSt.target[0], camSt.target[1], camSt.target[2]);
+              controlsRef.current.update();
+            }
+            window.__PR4Y_LAST_CAM__ = camSt;
+          };
           window.__PR4Y_CAPTURE_VIEWPORT__ = () => {
             try {
               if (typeof window.__PR4Y_CINEMA_RENDER__ === 'function') {
@@ -744,6 +949,22 @@ export default function Viewport3D() {
           concealed={concealedCables && !(sectionCut.enabled && sectionCut.exploded)}
           hasSelectedElectric={Boolean(elements.find((e) => e.id === selectedId && e.type === 'electricity'))}
           clippingPlanes={clippingPlanes}
+        />
+
+        {/* Lazy-built InstancedMesh RCC Rebar overlay — NEVER duplicates roof trusses or X-Ray StructuralAnatomyMesh! */}
+        <RccRebarOverlay3D
+          elements={visible3DElements}
+          visible={
+            (showRccOverlay || undergroundView) &&
+            !(xrayConfig.enabled && xrayConfig.showAnatomy !== false)
+          }
+          includeRoofTrusses={false}
+          includeRebarCages={true}
+        />
+        <ConduitXrayOverlay3D
+          elements={visible3DElements}
+          levels={levels}
+          visible={showConduitXray || xrayConfig.enabled || visualStyle === 'xray'}
         />
 
         <WalkthroughRig3D />
@@ -1125,9 +1346,20 @@ export default function Viewport3D() {
           maxPolarAngle={Math.PI}
           enabled={!walkthroughActive && !draggingWall && !draggingRoofHandle && !poolDraft && !wallShapeDraft}
           mouseButtons={orbitMouseButtons}
+          onChange={(ev) => {
+            const ctrl = ev?.target;
+            if (ctrl?.object && ctrl?.target) {
+              window.__PR4Y_LAST_CAM__ = {
+                pos: [ctrl.object.position.x, ctrl.object.position.y, ctrl.object.position.z],
+                target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+                fov: ctrl.object.fov,
+              };
+            }
+          }}
         />
         <CameraPanRig
           controlsRef={controlsRef}
+          glRef={glRef}
           panCommand={panCommand}
           cameraPreset={cinemaConfig?.cameraPreset}
           elements={elements}
@@ -1138,6 +1370,9 @@ export default function Viewport3D() {
         </GizmoHelper>
         </Suspense>
       </Canvas>
+      </div>
+      )}
+      </>
       )}
       </ErrorBoundary>
     </div>

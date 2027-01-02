@@ -1,65 +1,81 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { useFrame } from '@react-three/fiber';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { Edges, Html } from '@react-three/drei';
 import { loadGlbAssetBuffer } from '../utils/glbAssetDb';
+import {
+  createEnhancedGltfLoader,
+  enhanceEmbeddedPbrMaterial,
+  ensureGlbGeometryIntegrity,
+  registerGlbAnimClips,
+} from '../utils/glbMeshIntegrity';
+import { registerGlbActualSize } from '../utils/glbSmartPlacement';
 
 const modelTemplateCache = new Map();
 
-async function loadModelScene({ url, customGlbId, modelFormat = 'glb' }) {
+async function loadModelBundle({ url, customGlbId, modelFormat = 'glb' }) {
   const key = customGlbId ? `id:${customGlbId}:${modelFormat}` : `url:${url}:${modelFormat}`;
   if (modelTemplateCache.has(key)) return modelTemplateCache.get(key);
 
   const isObj = modelFormat === 'obj' || /\.obj($|\?)/i.test(String(url || ''));
 
-  // 1. Prefer IndexedDB persisted buffer (survives browser refresh & auto-save!)
   if (customGlbId) {
     const buffer = await loadGlbAssetBuffer(customGlbId).catch(() => null);
     if (buffer) {
-      let sceneObj;
+      let bundle;
       if (isObj) {
         const text = new TextDecoder().decode(buffer);
-        sceneObj = new OBJLoader().parse(text);
+        const sceneObj = new OBJLoader().parse(text);
+        ensureGlbGeometryIntegrity(sceneObj);
+        bundle = { scene: sceneObj, animations: [] };
       } else {
+        const loader = createEnhancedGltfLoader();
         const gltf = await new Promise((resolve, reject) => {
-          new GLTFLoader().parse(buffer.slice(0), '', resolve, reject);
+          loader.parse(buffer.slice(0), '', resolve, reject);
         });
-        sceneObj = gltf.scene;
+        const sceneObj = gltf.scene || gltf.scenes?.[0];
+        if (sceneObj) ensureGlbGeometryIntegrity(sceneObj);
+        bundle = { scene: sceneObj, animations: gltf.animations || [] };
       }
-      if (sceneObj) {
-        modelTemplateCache.set(key, sceneObj);
-        return sceneObj;
+      if (bundle.scene) {
+        modelTemplateCache.set(key, bundle);
+        return bundle;
       }
     }
   }
 
-  // 2. Fallback to blob/remote URL
   if (!url) throw new Error('Model 3D tidak tersedia.');
-  let sceneObj;
+  let bundle;
   if (isObj) {
     const res = await fetch(url);
     const text = await res.text();
-    sceneObj = new OBJLoader().parse(text);
+    const sceneObj = new OBJLoader().parse(text);
+    ensureGlbGeometryIntegrity(sceneObj);
+    bundle = { scene: sceneObj, animations: [] };
   } else {
+    const loader = createEnhancedGltfLoader();
     const gltf = await new Promise((resolve, reject) => {
-      const loader = new GLTFLoader();
-      loader.setCrossOrigin('anonymous');
       loader.load(url, resolve, undefined, reject);
     });
-    sceneObj = gltf.scene;
+    const sceneObj = gltf.scene || gltf.scenes?.[0];
+    if (sceneObj) ensureGlbGeometryIntegrity(sceneObj);
+    bundle = { scene: sceneObj, animations: gltf.animations || [] };
   }
-  modelTemplateCache.set(key, sceneObj);
-  return sceneObj;
+  modelTemplateCache.set(key, bundle);
+  return bundle;
 }
 
 /**
  * Merender model 3D .glb / .gltf / .obj eksternal atau upload lokal dengan:
- * - Penyimpanan permanen IndexedDB (anti-hilang saat refresh!)
- * - Auto-normalisasi ukuran sesuai dimensi BIM [w, h, d] (bisa di-resize/putar/geser!)
- * - Warna override (`customColor`), Hidden Line (Tech), Wireframe, X-Ray, Section Cut & Selection Highlight
+ * - Dukungan Draco GLB & cek signed volume normal keluar (anti-bolong)
+ * - Pelestarian tekstur PBR tertanam 512x512 & smooth shading
+ * - Skala seragam (uniform scale) agar lengkungan tetap utuh
+ * - Kontrol animasi glTF bawaan: default BERHENTI (tidak bergerak sendiri), bisa Play/Pause/Stop
+ * - Kontrol arah bukaan pintu (outward / inward) & slider openRatio 0..100%
  */
 export default function GlbModelMesh({
+  elementId = '',
   url,
   customGlbId = '',
   modelFormat = 'glb',
@@ -72,23 +88,48 @@ export default function GlbModelMesh({
   visualStyle,
   clippingPlanes,
   fallbackColor = '#38bdf8',
+  glbAnimPlaying = false,
+  glbAnimIndex = 0,
+  glbAnimResetToken = 0,
+  glbAnimSpeed = 1,
+  openRatio = null,
+  swingDirection = 'outward',
 }) {
   const [status, setStatus] = useState('loading');
   const [fittedObject, setFittedObject] = useState(null);
+  const mixerRef = useRef(null);
+  const actionsRef = useRef([]);
+  const clipsRef = useRef([]);
+  const playingRef = useRef(false);
+  playingRef.current = Boolean(glbAnimPlaying);
+  const speedRef = useRef(1);
+  speedRef.current = Number(glbAnimSpeed) || 1;
   const [w, h, d] = dimensions;
+
+  useFrame((_, delta) => {
+    if (mixerRef.current && playingRef.current) {
+      mixerRef.current.update(Math.min(delta, 0.05) * speedRef.current);
+    }
+  });
 
   useEffect(() => {
     let active = true;
+    if (mixerRef.current) {
+      mixerRef.current.stopAllAction();
+      mixerRef.current = null;
+      actionsRef.current = [];
+      clipsRef.current = [];
+    }
     if (!url && !customGlbId) {
       setStatus('error');
       return;
     }
     setStatus('loading');
 
-    loadModelScene({ url, customGlbId, modelFormat })
-      .then((templateScene) => {
-        if (!active) return;
-        const clone = templateScene.clone(true);
+    loadModelBundle({ url, customGlbId, modelFormat })
+      .then((bundle) => {
+        if (!active || !bundle?.scene) return;
+        const clone = bundle.scene.clone(true);
 
         const box = new THREE.Box3().setFromObject(clone);
         const size = new THREE.Vector3();
@@ -100,10 +141,14 @@ export default function GlbModelMesh({
         const safeY = size.y > 0.0001 ? size.y : 1;
         const safeZ = size.z > 0.0001 ? size.z : 1;
 
-        const sx = w / safeX;
-        const sy = h / safeY;
-        const sz = d / safeZ;
-        const uniformScale = Math.min(sx, sy, sz);
+        const uniformScale = Math.min(w / safeX, h / safeY, d / safeZ);
+        if (elementId) {
+          registerGlbActualSize(elementId, [
+            safeX * uniformScale,
+            safeY * uniformScale,
+            safeZ * uniformScale,
+          ]);
+        }
 
         const wrapper = new THREE.Group();
         clone.position.set(-center.x, -center.y, -center.z);
@@ -132,6 +177,7 @@ export default function GlbModelMesh({
                       clippingPlanes: clippingPlanes || [],
                     });
                   }
+                  enhanceEmbeddedPbrMaterial(cm, { maxAnisotropy: 8, envMapIntensity: 1.25 });
                   if (tintColor && cm.color) cm.color.copy(tintColor);
                   if (isXray) {
                     cm.transparent = true;
@@ -139,7 +185,7 @@ export default function GlbModelMesh({
                   }
                   if (isSelected && cm.emissive) {
                     cm.emissive.set('#1d4ed8');
-                    cm.emissiveIntensity = 0.35;
+                    cm.emissiveIntensity = 0.25;
                   } else if (isClashing && cm.emissive) {
                     cm.emissive.set('#dc2626');
                     cm.emissiveIntensity = 0.45;
@@ -158,7 +204,6 @@ export default function GlbModelMesh({
                 ];
           child.material = Array.isArray(child.material) ? clonedMats : clonedMats[0];
 
-          // Add crisp ink edges in Hidden Line (Tech) mode!
           if (isHiddenLine && child.geometry) {
             const eg = new THREE.EdgesGeometry(child.geometry, 18);
             const lm = new THREE.LineBasicMaterial({ color: isSelected ? '#2563eb' : '#0f172a' });
@@ -167,6 +212,27 @@ export default function GlbModelMesh({
             child.add(ls);
           }
         });
+
+        // Register animation clip names & create mixer paused at frame 0 (user-controlled!)
+        const clips = bundle.animations || [];
+        if (elementId) {
+          registerGlbAnimClips(
+            elementId,
+            clips.map((c, idx) => c.name || `Animasi ${idx + 1}`)
+          );
+        }
+        if (clips.length > 0) {
+          const mixer = new THREE.AnimationMixer(clone);
+          const actions = clips.map((clip) => {
+            const act = mixer.clipAction(clip);
+            act.play();
+            return act;
+          });
+          mixerRef.current = mixer;
+          actionsRef.current = actions;
+          clipsRef.current = clips;
+          mixer.setTime(0);
+        }
 
         setFittedObject(wrapper);
         setStatus('ready');
@@ -177,12 +243,54 @@ export default function GlbModelMesh({
 
     return () => {
       active = false;
+      if (mixerRef.current) {
+        mixerRef.current.stopAllAction();
+        mixerRef.current = null;
+        actionsRef.current = [];
+        clipsRef.current = [];
+      }
     };
-  }, [url, customGlbId, modelFormat, customColor, w, h, d, isSelected, isClashing, isXray, xrayOpacity, visualStyle, clippingPlanes, fallbackColor]);
+  }, [elementId, url, customGlbId, modelFormat, customColor, w, h, d, isSelected, isClashing, isXray, xrayOpacity, visualStyle, clippingPlanes, fallbackColor]);
+
+  // Switch active clip / openRatio scrub (rotasi 180° di poros tengah menangani buka ke dalam!)
+  useEffect(() => {
+    const mixer = mixerRef.current;
+    const actions = actionsRef.current;
+    const clips = clipsRef.current;
+    if (!mixer || !actions.length) return;
+
+    actions.forEach((act, idx) => {
+      const selected = glbAnimIndex === -1 || idx === glbAnimIndex;
+      act.enabled = selected;
+      act.setEffectiveWeight(selected ? 1 : 0);
+      act.timeScale = 1;
+      if (!act.isRunning()) act.play();
+    });
+
+    if (typeof openRatio === 'number' && !glbAnimPlaying) {
+      const clamped = Math.max(0, Math.min(1, openRatio));
+      actions.forEach((act, idx) => {
+        const clip = clips[idx];
+        if (!clip || !act.enabled) return;
+        act.time = clip.duration * clamped;
+      });
+      mixer.update(0);
+    }
+  }, [glbAnimIndex, glbAnimPlaying, openRatio, fittedObject]);
+
+  useEffect(() => {
+    const mixer = mixerRef.current;
+    if (!mixer || !glbAnimResetToken) return;
+    actionsRef.current.forEach((act) => {
+      act.time = 0;
+    });
+    mixer.update(0);
+  }, [glbAnimResetToken]);
 
   if (status === 'ready' && fittedObject) {
+    const swingRotY = swingDirection === 'inward' ? Math.PI : 0;
     return (
-      <group>
+      <group rotation={[0, swingRotY, 0]}>
         <primitive object={fittedObject} />
         {isSelected && (
           <mesh>
@@ -208,10 +316,16 @@ export default function GlbModelMesh({
         />
         <Edges color={isSelected ? '#93c5fd' : '#38bdf8'} />
       </mesh>
-      {status === 'loading' && (
+      {status === 'loading' ? (
         <Html zIndexRange={[5, 0]} position={[0, h / 2 + 0.25, 0]} center>
           <div className="px-2 py-0.5 rounded bg-slate-900/90 border border-sky-500/60 text-[10px] text-sky-300 whitespace-nowrap font-mono">
             Memuat {String(modelFormat).toUpperCase()}...
+          </div>
+        </Html>
+      ) : (
+        <Html zIndexRange={[5, 0]} position={[0, h / 2 + 0.25, 0]} center>
+          <div className="px-2 py-0.5 rounded bg-rose-950/95 border border-rose-500/70 text-[9.5px] text-rose-200 whitespace-nowrap font-semibold shadow">
+            ⚠ File .{String(modelFormat).toLowerCase()} lokal tidak ditemukan — unggah ulang
           </div>
         </Html>
       )}

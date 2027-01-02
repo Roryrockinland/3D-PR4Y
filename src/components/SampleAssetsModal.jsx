@@ -15,6 +15,7 @@ import {
 import { PBR_3D_CATALOG, getPbrPreviewDataUrl } from '../engine/pbrTextureStudio';
 import { getPropertyCardPreviewUrl } from '../engine/propertyPreviewRenderer';
 import PropertyCatalog from './PropertyCatalog';
+import { saveGlbAssetFile } from '../utils/glbAssetDb';
 
 export default function SampleAssetsModal() {
   const show = useBimStore((s) => s.showSampleAssetsModal);
@@ -90,20 +91,33 @@ export default function SampleAssetsModal() {
     setShow(false);
   };
 
-  const handleUploadLocalGlb = (e) => {
+  const handleUploadLocalGlb = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const blobUrl = URL.createObjectURL(file);
+    const extMatch = String(file.name || '').toLowerCase().match(/\.(glb|gltf|obj)$/);
+    const modelFormat = extMatch ? extMatch[1] : 'glb';
+
+    let savedId = '';
+    try {
+      const saved = await saveGlbAssetFile(file, 'furniture');
+      savedId = saved?.id || '';
+    } catch (err) {
+      console.warn('Gagal menyimpan GLB lokal ke IndexedDB:', err);
+    }
+
     const asset = {
-      id: `glb-local-${Date.now().toString().slice(-4)}`,
-      name: file.name.replace(/\.(glb|gltf)$/i, ''),
+      id: savedId || `glb-local-${Date.now().toString().slice(-4)}`,
+      customGlbId: savedId,
+      modelFormat,
+      name: file.name.replace(/\.(glb|gltf|obj)$/i, ''),
       category: 'Upload Lokal',
-      source: 'File Lokal (.glb/.gltf)',
+      source: savedId ? 'File Lokal (Tersimpan Permanen)' : 'File Lokal (.glb/.gltf)',
       url: blobUrl,
       defaultDimensions: [1.5, 1.5, 1.5],
       pricePerUnit: Number(customPrice) || 3500000,
       previewColor: '#38bdf8',
-      description: 'Model 3D GLB/glTF yang diunggah langsung dari komputer Anda.',
+      description: 'Model 3D GLB/glTF/OBJ yang disimpan permanen di browser Anda.',
     };
     registerCustomGlbAsset(asset);
     placeGlbSampleIntoScene(asset);

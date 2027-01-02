@@ -47,10 +47,12 @@ export default function EnterpriseHud() {
     }
   };
 
-  const handleShotHd = () => {
+  const handleShotHd = async () => {
     try {
       const dataUrl =
-        typeof window.__PR4Y_CAPTURE_VIEWPORT__ === 'function'
+        typeof window.__PR4Y_REQUEST_ENTERPRISE_CAPTURE__ === 'function'
+          ? await window.__PR4Y_REQUEST_ENTERPRISE_CAPTURE__()
+          : typeof window.__PR4Y_CAPTURE_VIEWPORT__ === 'function'
           ? window.__PR4Y_CAPTURE_VIEWPORT__()
           : document.querySelector('canvas')?.toDataURL('image/png');
       if (!dataUrl) {

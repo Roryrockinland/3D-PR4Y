@@ -1,7 +1,7 @@
 /**
  * Daily Video Render Quota Helper for 3D-PR4Y
- * - Mode Pro (verified Enterprise license + NVIDIA NIM): UNLIMITED video renders.
- * - Non-Pro / other API providers (Gemini, Claude, OpenAI, Custom): max 1 render video per calendar day.
+ * - Mode Pro / Enterprise: UNLIMITED video renders.
+ * - Non-Pro: max 1 render video per calendar day.
  */
 
 export const DAILY_FREE_VIDEO_LIMIT = 1;
@@ -43,7 +43,7 @@ export function canRenderVideoNow({ isProMode = false, storage = null, now = new
       limit: DAILY_FREE_VIDEO_LIMIT,
       remaining: 0,
       message:
-        'Batas render video harian (1/1 per hari) telah tercapai untuk non-Pro / API selain NVIDIA NIM. Aktifkan Mode Pro (Enterprise + NVIDIA NIM) untuk render video tanpa batas.',
+        'Batas render video harian (1/1 per hari) telah tercapai untuk akun Free. Upgrade ke Pro atau Enterprise untuk render video tanpa batas.',
     };
   }
   return {

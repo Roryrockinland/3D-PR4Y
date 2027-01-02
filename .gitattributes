@@ -1,0 +1,4 @@
+# Kecualikan folder & seluruh isi public/models/ saat user mengunduh "Download ZIP" di GitHub (git archive),
+# tetapi file tetap tersimpan di repository GitHub agar tombol Property dapat memuat katalog 2D/3D secara online.
+public/models export-ignore
+public/models/** export-ignore

@@ -12,8 +12,14 @@
  * 8. BOLEH: AI merancang zona/grid ruangan (`mode: "blueprint"`) sementara kode menghitung seluruh X/Y/Z presisi!
  */
 
+import { computeBuildableEnvelope, clampPointToEnvelope } from './siteLandEngine.js';
+
 function r2(v) {
   return Math.round(Number(v || 0) * 100) / 100;
+}
+
+function isElementLocked(el) {
+  return Boolean(el?.locked || el?.userLocked);
 }
 
 function clamp(v, lo, hi) {
@@ -145,8 +151,12 @@ function findClearOpeningOffsetOnWall(hostWall, allWalls, preferredOff, openingW
  * 1. Deterministic Grid/Zone Blueprint -> Airtight, Graph-Verified, ZERO-Blocked-Door 3D-PR4Y Project
  */
 export function buildDeterministicFloorplanFromBlueprint(bp = {}, fallbackSpecs = {}) {
-  const widthM = clamp(Number(bp.widthM || fallbackSpecs.scaleWidthM || 8), 4, 30);
-  const lengthM = clamp(Number(bp.lengthM || fallbackSpecs.landLengthM || 10), 5, 36);
+  const siteConfig = fallbackSpecs?.siteConfig || bp?.siteConfig || null;
+  const envelope = siteConfig ? computeBuildableEnvelope(siteConfig) : null;
+  const rawW = clamp(Number(bp.widthM || fallbackSpecs.scaleWidthM || 8), 4, 30);
+  const rawL = clamp(Number(bp.lengthM || fallbackSpecs.landLengthM || 10), 5, 36);
+  const widthM = envelope ? r2(Math.min(rawW, Math.max(4, envelope.widthM))) : rawW;
+  const lengthM = envelope ? r2(Math.min(rawL, Math.max(5, envelope.depthM))) : rawL;
   const hWall = clamp(Number(bp.wallHeightM || 3.2), 2.6, 5.0);
   const floorCount = clamp(Math.round(Number(bp.floorCount || fallbackSpecs.floorCount || 1)), 1, 3);
   const roofStyle = String(bp.roofStyle || fallbackSpecs.roofStyle || 'hip');
@@ -518,6 +528,36 @@ export function buildDeterministicFloorplanFromBlueprint(bp = {}, fallbackSpecs 
         rotation: [0, 0, 0],
         material: 'concrete',
       });
+      // Auto-add footing foundation directly under every L1 column
+      if (f === 0) {
+        elements.push({
+          id: nextId('bp-fd'),
+          type: 'foundation',
+          name: 'Pondasi Tapak Kolom',
+          levelId: lvlId,
+          position: [cx, -0.5, cz],
+          dimensions: [1.0, 0.4, 1.0],
+          rotation: [0, 0, 0],
+          material: 'concrete',
+        });
+      }
+    }
+
+    // Auto-add ergonomic inter-floor stair when multi-story
+    if (floorCount > 1 && f < floorCount - 1) {
+      const stairX = r2(Math.max(-hw + 1.2, Math.min(hw - 1.2, hw - 1.3)));
+      const stairZ = r2(Math.max(-hl + 1.6, Math.min(hl - 1.6, 0)));
+      elements.push({
+        id: nextId('bp-stair'),
+        type: 'stair',
+        name: `Tangga L${f + 1}→L${f + 2}`,
+        levelId: lvlId,
+        position: [stairX, r2(baseY + hWall / 2), stairZ],
+        dimensions: [1.1, r2(hWall), 2.8],
+        rotation: [0, 0, 0],
+        material: 'concrete',
+        stairStyle: 'u_shape',
+      });
     }
   }
 
@@ -547,10 +587,10 @@ export function buildDeterministicFloorplanFromBlueprint(bp = {}, fallbackSpecs 
       levels,
       elements,
       civilNotes: [
-        'Blueprint BFS terverifikasi: 100% ruangan memiliki pintu terhubung, nol pintu tertabrak tembok T-junction, nol kolom yatim, jendela hanya di dinding luar.',
+        'Blueprint BFS terverifikasi: 100% ruangan memiliki pintu terhubung, nol pintu tertabrak tembok T-junction, nol kolom yatim, pondasi lengkap di kolom L1, jendela hanya di dinding luar.',
       ],
     },
-    { widthM, lengthM }
+    { widthM, lengthM, siteConfig }
   );
 }
 
@@ -558,7 +598,7 @@ export function buildDeterministicFloorplanFromBlueprint(bp = {}, fallbackSpecs 
  * 2. Hard Post-Processor Constraint Solver & 3. Layout Quality Score (0–100%)
  * Enforces "BOLEH & TIDAK BOLEH" rules on ANY AI output (raw JSON, patches, or blueprint).
  */
-export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0 } = {}) {
+export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0, siteConfig = null } = {}) {
   const levels = Array.isArray(project?.levels) ? project.levels : [];
   const elements = Array.isArray(project?.elements) ? project.elements.map((e) => ({ ...e })) : [];
   const fixes = [];
@@ -590,6 +630,12 @@ export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0 } =
 
     const placedSpans = [];
     for (const op of list) {
+      if (isElementLocked(op)) {
+        const owLocked = Number(op.dimensions?.[0]) || 0.85;
+        const offLocked = Number(op.offsetAlongWall || 0);
+        placedSpans.push([offLocked - owLocked / 2, offLocked + owLocked / 2]);
+        continue;
+      }
       const ow = Number(op.dimensions?.[0]) || 0.85;
       const curOff = Number(op.offsetAlongWall || 0);
       let clearOff = findClearOpeningOffsetOnWall(host, walls, curOff, ow);
@@ -655,6 +701,10 @@ export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0 } =
   const placedBoxes = [];
   const wallBoxes = walls.map((w) => getAabbXZ(w, 0.06));
   for (const f of furnitures) {
+    if (isElementLocked(f)) {
+      placedBoxes.push(getAabbXZ(f, 0.05));
+      continue;
+    }
     const elev = levelElev.get(f.levelId) ?? 0;
     const h = Number(f.dimensions?.[1]) || 0.7;
     if (Math.abs((f.position?.[1] || 0) - (elev + h / 2)) > 0.2) {
@@ -673,10 +723,10 @@ export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0 } =
     }
   }
 
-  // Rule 4: Purge orphan columns floating far inside rooms
+  // Rule 4: Purge orphan columns floating far inside rooms (respect unified locked/userLocked)
   if (walls.length >= 3) {
     for (const el of elements) {
-      if (el.type !== 'column' || el.userLocked) continue;
+      if (el.type !== 'column' || isElementLocked(el)) continue;
       const cx = el.position[0];
       const cz = el.position[2];
       const nearWall = walls.some((w) => {
@@ -692,8 +742,26 @@ export function enforceSmartAiConstraints(project, { widthM = 0, lengthM = 0 } =
 
   const finalElements = elements.filter((e) => !idsToRemove.has(e.id));
 
-  // Rule 5: Lot bounds check
-  if (widthM > 0 && lengthM > 0) {
+  // Rule 5: Hard Buildable Envelope Clamp (Anti-Offside) + Lot bounds check
+  if (siteConfig) {
+    const env = computeBuildableEnvelope(siteConfig);
+    let clampedCount = 0;
+    for (const el of finalElements) {
+      if (isElementLocked(el) || el.hostId || el.type === 'roof' || el.type === 'sengRoof') continue;
+      const box = getAabbXZ(el, 0);
+      const hx = (box.maxX - box.minX) / 2;
+      const hz = (box.maxZ - box.minZ) / 2;
+      const rx = clampPointToEnvelope(el.position[0], el.position[2], env, Math.min(hx, env.widthM / 2 - 0.1));
+      const rz = clampPointToEnvelope(rx.x, el.position[2], env, Math.min(hz, env.depthM / 2 - 0.1));
+      if (Math.abs(rx.x - el.position[0]) > 0.02 || Math.abs(rz.z - el.position[2]) > 0.02) {
+        el.position = [rx.x, el.position[1], rz.z];
+        clampedCount += 1;
+      }
+    }
+    if (clampedCount > 0) {
+      fixes.push(`Anti-Offside: ${clampedCount} elemen ditarik masuk ke dalam batas GSB/Sempadan (${env.widthM}×${env.depthM} m).`);
+    }
+  } else if (widthM > 0 && lengthM > 0) {
     const outOfBounds = finalElements.some(
       (el) => el.type === 'wall' && (Math.abs(el.position[0]) > widthM / 2 + 0.8 || Math.abs(el.position[2]) > lengthM / 2 + 0.8)
     );

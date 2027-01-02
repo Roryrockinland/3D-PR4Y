@@ -586,6 +586,11 @@ export function AiBuildHudOverlay() {
   const hudRef = useRef(null);
   const dragRef = useRef(null);
   const [pos, setPos] = useState(() => readSavedHudPos());
+  const [sawActiveThisSession, setSawActiveThisSession] = useState(false);
+
+  useEffect(() => {
+    if (active) setSawActiveThisSession(true);
+  }, [active]);
 
   const onDragStart = (e) => {
     const el = hudRef.current;
@@ -642,7 +647,7 @@ export function AiBuildHudOverlay() {
     : undefined;
 
   if (!active) {
-    if (!hasLastBuild || hudDismissed) return null;
+    if (!sawActiveThisSession || !hasLastBuild || hudDismissed) return null;
     const isExploded = Boolean(sectionCut?.enabled && sectionCut?.exploded);
     return (
       <div
@@ -679,7 +684,20 @@ export function AiBuildHudOverlay() {
             isExploded ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40'
           }`}
         >
-          <Layers size={10} /> {isExploded ? 'Satukan' : 'Explode BIM'}
+          <Layers size={10} /> {isExploded ? 'Satukan' : 'Angkat Atap / Explode'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const st = useBimStore.getState();
+            const isClay = st.visualStyle === 'clay' || st.visualStyle === 'hiddenLine';
+            st.setVisualStyle?.(isClay ? 'realistic' : 'hiddenLine');
+            st.setStatusMessage(isClay ? 'Material penuh ditampilkan.' : 'Mode Maket Putih aktif.');
+          }}
+          className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-white text-slate-950 font-bold whitespace-nowrap"
+          title="Beralih antara Maket Putih (Clean Blueprint Model) dan Material Penuh"
+        >
+          Maket Putih
         </button>
         <button
           type="button"

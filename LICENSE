@@ -1,120 +1,83 @@
 PROPRIETARY & COMMERCIAL SOFTWARE LICENSE
-(ALL RIGHTS RESERVED — NON-MIT / NO UNAUTHORIZED USE OR MODIFICATION)
+(ALL RIGHTS RESERVED — NOT OPEN-SOURCE / NON-MIT)
 
-Copyright (c) 2026 RORYROCKINLAND (3D-PR4Y)
+Copyright (c) 2026–2027 RORYROCKINLAND (3D-PR4Y)
 All rights reserved.
 
--------------------------------------------------------------------------------
-ENGLISH VERSION
--------------------------------------------------------------------------------
-
 1. OWNERSHIP & PROPRIETARY RIGHTS
-This software, including its source code, algorithms, scripts, architecture,
+This software, including all source code, scripts, algorithms, architecture,
 UI/UX designs, 2D/3D engines, calculation logic, shaders, templates, assets,
 and documentation (collectively, the "Software"), is the exclusive intellectual
-property of RORYROCKINLAND ("Licensor"). This Software is NOT open-source and
-is NOT licensed under the MIT License or any other permissive/copyleft license.
+property of RORYROCKINLAND ("Licensor").
 
-2. RESTRICTIONS
-Without a valid, signed, and fully paid commercial license agreement from the
-Licensor, you may NOT:
-  a. Edit, modify, patch, adapt, translate, or create derivative works based
-     on the Software or any part thereof;
-  b. Copy, extract, reuse, reverse-engineer, decompile, disassemble, or apply
-     any function, module, logic, algorithm, or script from the Software into
-     another application, website, product, repository, or service (whether
-     commercial, internal, educational, or personal);
-  c. Redistribute, sublicense, publish, sell, rent, lease, or host the
-     Software or any portion of it for third parties;
-  d. Remove, alter, or obscure any copyright, trademark, watermark, or license
-     notices embedded in the Software.
+This Software is strictly proprietary. It is NOT open-source and is NOT
+licensed under the MIT License or any other permissive, public, or copyleft
+license.
+
+2. RESTRICTIONS (NO UNAUTHORIZED EDITING OR REUSE)
+Unless you hold a valid, written, and fully paid Commercial License Agreement
+executed with the Licensor, you are strictly prohibited from doing any of the
+following:
+
+  a. Editing, modifying, patching, adapting, translating, refactoring, or
+     creating derivative works based on the Software or any portion of it;
+  b. Copying, extracting, harvesting, reverse-engineering, decompiling,
+     disassembling, or applying any function, module, logic, algorithm, or
+     script from the Software into any other software, website, repository,
+     application, product, or service (whether commercial, internal,
+     educational, or personal);
+  c. Distributing, redistributing, sublicensing, publishing, selling, renting,
+     leasing, mirroring, or hosting the Software or any part of it for third
+     parties;
+  d. Removing, altering, or obscuring any copyright, trademark, watermark,
+     attribution, or license notices contained within the Software.
 
 3. PAID LICENSE REQUIREMENT
-Any use beyond viewing this repository (if publicly accessible), including
-accessing, running, integrating, modifying, or deploying any part of the
-Software, requires purchasing a valid Commercial License from the Licensor:
-  - Website : [https://roryrockinland.id]
-  - Email   : [roryprayana@yahoo.co.id]
-  - License : Standard / Pro / Enterprise (subject to separate pricing & terms)
+No license rights are granted by virtue of public availability on GitHub or
+elsewhere. Any use beyond merely viewing this repository—including cloning for
+production, executing, integrating, editing, or deploying any part of the
+Software—requires purchasing a valid Commercial License from the Licensor:
 
-4. BREACH, LIQUIDATED DAMAGES & PENALTIES
-Any unauthorized copying, modification, extraction, redistribution, or
-application of any code, script, or function from this Software constitutes a
-material breach of this License and copyright infringement. In such an event,
-the infringing party shall be liable to pay the Licensor:
-  a. Liquidated damages / contractual penalty of [Rp 50.000.000 / USD 3,500]
-     (or adjust as desired) per infringing repository, project, or deployment,
-     WITHOUT limiting the Licensor's right to claim higher actual damages and
-     lost profits;
-  b. Immediate cessation (take-down) and permanent deletion of all copies and
-     derivative implementations within 72 hours of written notice;
-  c. All reasonable legal fees, investigation costs, and court expenses
-     incurred in enforcing this License.
+  - Website : https://roryrockinland.id
+  - Email   : [email@domain.com]
+  - Tiers   : Standard / Pro / Enterprise (governed by separate order terms)
 
-5. NO WARRANTY
+4. BREACH, LIQUIDATED DAMAGES & LEGAL REMEDIES
+Any unauthorized copying, editing, extraction, redistribution, or application
+of any code, script, module, or function from this Software constitutes a
+material breach of this License and unlawful copyright infringement. In the
+event of any breach, the infringing party shall be strictly liable to:
+
+  a. Pay liquidated damages / contractual penalty of [USD 3,500 / Rp 50,000,000]
+     per infringing repository, project, product, or deployment, WITHOUT
+     limiting the Licensor's right to seek greater actual damages, statutory
+     damages, and disgorgement of profits;
+  b. Immediately cease all use and permanently delete all copies, forks,
+     backups, and derivative implementations within 72 hours of receiving
+     written notice from the Licensor;
+  c. Reimburse the Licensor for all reasonable attorneys' fees, investigation
+     costs, DMCA/takedown expenses, and court costs incurred in enforcing this
+     License.
+
+5. RESERVATION OF RIGHTS & TERMINATION
+Any license granted under a paid agreement terminates automatically and
+immediately if you violate any term of this License. All rights not expressly
+granted herein are reserved exclusively by the Licensor.
+
+6. DISCLAIMER OF WARRANTY
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE
+SOFTWARE OR ITS USE.
 
-6. GOVERNING LAW & JURISDICTION
+7. GOVERNING LAW & JURISDICTION
 This License shall be governed by and construed in accordance with the laws of
-the Republic of Indonesia, including Law No. 28 of 2014 on Copyright. Any
-disputes shall be settled exclusively in the competent courts of
-[Wonosobo/Jawa Tengah, Indonesia].
+the Republic of Indonesia, including Law No. 28 of 2014 on Copyright, and
+applicable international copyright treaties. Any dispute arising out of or
+relating to this License shall be resolved exclusively in the competent courts
+of [City/Regency, Indonesia].
 
 -------------------------------------------------------------------------------
-VERSI BAHASA INDONESIA
--------------------------------------------------------------------------------
-
-1. HAK MILIK & KEKAYAAN INTELEKTUAL
-Perangkat lunak ini, termasuk seluruh kode sumber, algoritma, skrip, arsitektur,
-desain UI/UX, mesin 2D/3D, logika perhitungan, shader, template, aset, dan
-dokumentasi ("Perangkat Lunak"), adalah milik eksklusif RORYROCKINLAND
-("Pemberi Lisensi"). Perangkat Lunak ini BUKAN open-source dan TIDAK berada di
-bawah Lisensi MIT maupun lisensi terbuka lainnya.
-
-2. LARANGAN KERAS
-Tanpa perjanjian lisensi komersial resmi yang sah, tertulis, dan telah dibayar
-lunas dari Pemberi Lisensi, setiap pihak DILARANG untuk:
-  a. Mengedit, memodifikasi, mengadaptasi, atau membuat karya turunan dari
-     seluruh maupun sebagian Perangkat Lunak ini;
-  b. Menyalin, mengambil, mengekstrak, merekayasa balik (reverse-engineer),
-     atau menerapkan fungsi, modul, logika, algoritma, maupun skrip apa pun dari
-     Perangkat Lunak ini ke dalam proyek, aplikasi, situs web, repositori, atau
-     layanan lain (baik komersial, internal, maupun pribadi);
-  c. Mendistribusikan ulang, menyewakan, menjual, mensublisensikan, atau
-     memublikasikan ulang sebagian atau seluruh Perangkat Lunak kepada pihak
-     ketiga;
-  d. Menghapus atau mengubah pemberitahuan hak cipta, merek dagang, watermark,
-     maupun informasi lisensi di dalam Perangkat Lunak.
-
-3. KEWAJIBAN LISENSI BERBAYAR
-Setiap penggunaan di luar melihat repositori ini (jika dapat diakses publik)—
-termasuk mengunduh, menjalankan, mengintegrasikan, memodifikasi, atau
-menerapkan bagian mana pun dari Perangkat Lunak—wajib memiliki Lisensi
-Komersial berbayar resmi melalui:
-  - Website : [https://roryrockinland.id]
-  - Email   : [roryprayana@yahoo.co.id]
-
-4. PELANGGARAN & DENDA / GANTI RUGI
-Setiap tindakan pengambilan, penyalinan, pengeditan, distribusi ulang, atau
-penerapan fungsi/skrip dari Perangkat Lunak ini tanpa izin tertulis dan
-pembayaran lisensi sah merupakan pelanggaran berat dan pelanggaran Hak Cipta.
-Pihak pelanggar wajib:
-  a. Membayar denda/ganti rugi minimum sebesar [Rp 50.000.000] per proyek,
-     repositori, atau implementasi yang melanggar (tidak mengurangi hak Pemberi
-     Lisensi untuk menuntut ganti rugi aktual lebih besar beserta keuntungan
-     yang hilang);
-  b. Menghentikan seluruh penggunaan dan menghapus permanen seluruh salinan
-     maupun karya turunan maksimal dalam 72 jam sejak teguran tertulis;
-  c. Menanggung seluruh biaya hukum, investigasi, dan perkara yang timbul akibat
-     penegakan lisensi ini.
-
-5. TANPA JAMINAN
-PERANGKAT LUNAK INI DISEDIAKAN "SEBAGAIMANA ADANYA" TANPA JAMINAN DALAM BENTUK
-APA PUN.
-
-6. HUKUM YANG BERLAKU
-Lisensi ini tunduk pada hukum Negara Republik Indonesia, termasuk Undang-Undang
-Nomor 28 Tahun 2014 tentang Hak Cipta. Sengketa diselesaikan melalui pengadilan
-yang berwenang di [Wonosobo/Jawa Tengah, Indonesia].
+By accessing, copying, or using any part of this Software beyond viewing this
+repository, you acknowledge and agree to be bound by the terms above.
